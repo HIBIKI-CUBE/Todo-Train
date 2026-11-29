@@ -189,8 +189,8 @@ struct OpeningPanelTicketsTests {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let own = Ticket(title: "報告書", estimatedSeconds: 25 * 60, sortOrder: 0)
         let other = Ticket(title: "メール", estimatedSeconds: 10 * 60, sortOrder: 1)
-        let sessions = [22, 28, 24].enumerated().map { index, minutes in
-            let started = now.addingTimeInterval(-Double((index + 1) * 86_400))
+        let sessions = [22, 28, 24].map { minutes in
+            let started = now.addingTimeInterval(-86_400)
             let session = WorkSession(
                 startedAt: started,
                 estimatedSecondsAtStart: 25 * 60,
