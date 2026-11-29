@@ -218,8 +218,25 @@ struct TicketStampBundleDeckView: View {
         let focus = shownFocus
         let ticket = placement.ticket
         let scale = ticket.width / TicketStampBundleLayout.baseWidth
+        let visibleAngleMax = TicketStampBundleLayout.openFanVisibleAngleMax(
+            placement: placement,
+            safeRect: screen.safeRect
+        )
+        let clipsToVisibleWindow = spread > 0.95
         return ZStack(alignment: .topLeading) {
             ForEach(Array(stamps.enumerated()), id: \.element.id) { index, stamp in
+                let effectiveAngle = TicketStampBundleLayout.effectiveAngle(
+                    index: index,
+                    count: count,
+                    step: placement.step,
+                    rotationOffsetDegrees: rotationOffset
+                )
+                let isVisible = !clipsToVisibleWindow
+                    || TicketStampBundleLayout.isVisibleInOpenFanWindow(
+                        effectiveAngle: effectiveAngle,
+                        step: placement.step,
+                        visibleAngleMax: visibleAngleMax
+                    )
                 let lift = TicketStampBundleLayout.lift(index: index, focus: focus)
                 let pull = TicketStampBundleLayout.liftOffset(
                     index: index,
@@ -260,7 +277,10 @@ struct TicketStampBundleDeckView: View {
                     y: 1 + 3 * lift
                 )
                 .compositingGroup()
+                .opacity(isVisible ? 1 : 0)
+                .allowsHitTesting(isVisible)
                 .accessibilityAddTraits(inFront ? .isSelected : [])
+                .accessibilityHidden(!isVisible)
                 .zIndex(
                     (inFront ? 1_000 : 0) + TicketStampBundleLayout.stackRank(index: index)
                 )
