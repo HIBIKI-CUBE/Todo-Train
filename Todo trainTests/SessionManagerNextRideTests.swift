@@ -6,6 +6,7 @@
 import Foundation
 import SwiftData
 import Testing
+import TodoTrainSync
 @testable import Todo_train
 
 @MainActor
@@ -32,7 +33,7 @@ struct SessionManagerNextRideTests {
         #expect(riding.reservedAt == nil)
     }
 
-    @Test func reserveNextRide_replacesThePreviousReservation() throws {
+    @Test func reserveNextRide_appendsWithoutDroppingEarlierReservations() throws {
         let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness(now: start)
         try manager.startService()
         let riding = try SessionManagerFixtures.makeTicket(context, title: "今")
@@ -44,11 +45,10 @@ struct SessionManagerNextRideTests {
 
         try manager.reserveNextRide(ticket: second, via: .riding)
 
-        #expect(first.reservedAt == nil)
-        #expect(first.reservedFromRideId == nil)
-        #expect(first.reservedVia == nil)
+        #expect(first.reservedAt == start)
         #expect(second.reservedAt == start.addingTimeInterval(30))
-        #expect(manager.reservedNextTicket()?.id == second.id)
+        #expect(manager.reservedNextTicket()?.id == first.id)
+        #expect(manager.activeNextRideReservations().map(\.id) == [first.id, second.id])
         #expect(manager.phase == .running)
     }
 
@@ -83,18 +83,22 @@ struct SessionManagerNextRideTests {
         }
     }
 
-    @Test func clearNextRideReservation_leavesTheRideRunning() throws {
-        let (manager, context, _, _) = try SessionManagerFixtures.makeHarness()
+    @Test func clearNextRideReservation_clearsOnlyTheHead() throws {
+        let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness(now: start)
         try manager.startService()
         let riding = try SessionManagerFixtures.makeTicket(context, title: "今")
-        let next = try SessionManagerFixtures.makeTicket(context, title: "次")
+        let first = try SessionManagerFixtures.makeTicket(context, title: "先")
+        let second = try SessionManagerFixtures.makeTicket(context, title: "後")
         try manager.board(ticket: riding)
-        try manager.reserveNextRide(ticket: next, via: .riding)
+        try manager.reserveNextRide(ticket: first, via: .riding)
+        clock.advance(by: 30)
+        try manager.reserveNextRide(ticket: second, via: .riding)
 
         try manager.clearNextRideReservation()
 
-        #expect(next.reservedAt == nil)
-        #expect(manager.reservedNextTicket() == nil)
+        #expect(first.reservedAt == nil)
+        #expect(second.reservedAt == start.addingTimeInterval(30))
+        #expect(manager.reservedNextTicket()?.id == second.id)
         #expect(manager.phase == .running)
         #expect(manager.activeSession?.ticket?.id == riding.id)
     }
@@ -139,7 +143,7 @@ struct SessionManagerNextRideTests {
         #expect(manager.reservedNextTicket() == nil)
     }
 
-    @Test func passengerAboard_refusesReserveAndClear() throws {
+    @Test func passengerAboard_allowsReserveAndClear() throws {
         let (manager, context, _, _) = try SessionManagerFixtures.makeHarness(now: start)
         try manager.startService()
         _ = insertBlock(context)
@@ -148,15 +152,108 @@ struct SessionManagerNextRideTests {
         try manager.board(ticket: riding)
         manager.boardPassenger()
 
-        #expect(throws: SessionError.passengerAboard) {
-            try manager.reserveNextRide(ticket: next, via: .riding)
+        try manager.reserveNextRide(ticket: next, via: .riding)
+        #expect(manager.reservedNextTicket()?.id == next.id)
+
+        try manager.clearNextRideReservation()
+        #expect(next.reservedAt == nil)
+        #expect(manager.reservedNextTicket() == nil)
+    }
+
+    @Test func reserveNextRide_refusesTheFourthReservation() throws {
+        let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness(now: start)
+        try manager.startService()
+        let riding = try SessionManagerFixtures.makeTicket(context, title: "今")
+        let a = try SessionManagerFixtures.makeTicket(context, title: "A")
+        let b = try SessionManagerFixtures.makeTicket(context, title: "B")
+        let c = try SessionManagerFixtures.makeTicket(context, title: "C")
+        let d = try SessionManagerFixtures.makeTicket(context, title: "D")
+        try manager.board(ticket: riding)
+        try manager.reserveNextRide(ticket: a, via: .riding)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: b, via: .riding)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: c, via: .riding)
+
+        #expect(throws: SessionError.nextRideQueueFull) {
+            try manager.reserveNextRide(ticket: d, via: .riding)
         }
-        next.reservedAt = start
-        next.reservedVia = .riding
-        #expect(throws: SessionError.passengerAboard) {
-            try manager.clearNextRideReservation()
-        }
-        #expect(next.reservedAt == start)
+        #expect(manager.activeNextRideReservations().count == 3)
+        #expect(d.reservedAt == nil)
+    }
+
+    @Test func boardingTheHeadRemovesOnlyTheHeadFromTheQueue() throws {
+        let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness(now: start)
+        try manager.startService()
+        let riding = try SessionManagerFixtures.makeTicket(context, title: "今")
+        let head = try SessionManagerFixtures.makeTicket(context, title: "先頭")
+        let backup = try SessionManagerFixtures.makeTicket(context, title: "控え")
+        try manager.board(ticket: riding)
+        try manager.reserveNextRide(ticket: head, via: .riding)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: backup, via: .riding)
+        try manager.arrive()
+
+        try manager.board(ticket: head)
+
+        #expect(manager.reservedNextTicket()?.id == backup.id)
+        #expect(head.isReservedAsNextRide)
+    }
+
+    @Test func boardingABackupRemovesOnlyThatTicket() throws {
+        let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness(now: start)
+        try manager.startService()
+        let riding = try SessionManagerFixtures.makeTicket(context, title: "今")
+        let head = try SessionManagerFixtures.makeTicket(context, title: "先頭")
+        let backup = try SessionManagerFixtures.makeTicket(context, title: "控え")
+        try manager.board(ticket: riding)
+        try manager.reserveNextRide(ticket: head, via: .riding)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: backup, via: .riding)
+        try manager.arrive()
+
+        try manager.board(ticket: backup)
+
+        #expect(manager.reservedNextTicket()?.id == head.id)
+        #expect(backup.isReservedAsNextRide)
+    }
+
+    @Test func boardingANonQueuedTicketLeavesTheQueue() throws {
+        let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness(now: start)
+        try manager.startService()
+        let riding = try SessionManagerFixtures.makeTicket(context, title: "今")
+        let head = try SessionManagerFixtures.makeTicket(context, title: "先頭")
+        let other = try SessionManagerFixtures.makeTicket(context, title: "別")
+        try manager.board(ticket: riding)
+        try manager.reserveNextRide(ticket: head, via: .riding)
+        clock.advance(by: 1)
+        try manager.arrive()
+
+        try manager.board(ticket: other)
+        try manager.arrive()
+
+        #expect(manager.reservedNextTicket()?.id == head.id)
+    }
+
+    @Test func reservedSnapUsesOnlyTheHead() throws {
+        let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness(now: start)
+        try manager.startService()
+        let riding = try SessionManagerFixtures.makeTicket(context, title: "今", seconds: 1200)
+        let head = try SessionManagerFixtures.makeTicket(context, title: "先頭", seconds: 900)
+        let backup = try SessionManagerFixtures.makeTicket(context, title: "控え", seconds: 600)
+        try manager.board(ticket: riding)
+        try manager.reserveNextRide(ticket: head, via: .riding)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: backup, via: .riding)
+
+        let snap = RideWireSnap.make(
+            sessionManager: manager,
+            settings: manager.settings,
+            rev: 1,
+            now: clock.now
+        )
+        #expect(snap.reserved?.ticketId == head.id)
+        #expect(snap.reserved?.title == "先頭")
     }
 
     private func insertBlock(_ context: ModelContext) -> TimetableBlock {

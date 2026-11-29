@@ -70,6 +70,7 @@ enum SessionError: Error, Equatable, LocalizedError {
     case cannotDeleteOpenSession
     case passengerAboard
     case cannotReserveCurrentRide
+    case nextRideQueueFull
     case emptyTicketTitle
 
     var errorDescription: String? {
@@ -102,6 +103,8 @@ enum SessionError: Error, Equatable, LocalizedError {
             PassengerCopy.drivingLocked
         case .cannotReserveCurrentRide:
             "乗っている切符は次の一本に予約できません"
+        case .nextRideQueueFull:
+            "予約は3本までです"
         case .emptyTicketTitle:
             "題名を入れてください"
         }

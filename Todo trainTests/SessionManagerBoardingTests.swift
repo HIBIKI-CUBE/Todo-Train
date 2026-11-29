@@ -534,7 +534,7 @@ struct SessionManagerBoardingTests {
         #expect(snap.sessionId == ride.id)
     }
 
-    @Test func switchBoard_replacesThePreviousReservation() throws {
+    @Test func switchBoard_insertsParkedTicketAtHeadWithoutDroppingEarlierReservation() throws {
         let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness()
         try manager.startService()
         let riding = try SessionManagerFixtures.makeTicket(context, title: "いま")
@@ -546,13 +546,35 @@ struct SessionManagerBoardingTests {
 
         try manager.switchBoard(ticket: next)
 
-        #expect(earlier.reservedAt == nil)
-        #expect(earlier.reservedFromRideId == nil)
-        #expect(earlier.reservedVia == nil)
+        #expect(earlier.reservedAt != nil)
+        #expect(earlier.reservedVia == .arrivalScreen)
         #expect(riding.reservedVia == .riding)
         #expect(riding.reservedFromRideId == manager.activeSession?.id)
         #expect(manager.reservedNextTicket()?.id == riding.id)
+        #expect(manager.activeNextRideReservations().map(\.id) == [riding.id, earlier.id])
         #expect(next.reservedAt == nil)
+    }
+
+    @Test func switchBoard_atQueueCapacity_insertsParkedTicketAsFourth() throws {
+        let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness()
+        try manager.startService()
+        let riding = try SessionManagerFixtures.makeTicket(context, title: "いま")
+        let a = try SessionManagerFixtures.makeTicket(context, title: "A")
+        let b = try SessionManagerFixtures.makeTicket(context, title: "B")
+        let c = try SessionManagerFixtures.makeTicket(context, title: "C")
+        let next = try SessionManagerFixtures.makeTicket(context, title: "割り込み")
+        try manager.board(ticket: riding)
+        try manager.reserveNextRide(ticket: a, via: .riding)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: b, via: .riding)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: c, via: .riding)
+        clock.advance(by: 45)
+
+        try manager.switchBoard(ticket: next)
+
+        #expect(manager.activeNextRideReservations().count == 4)
+        #expect(manager.reservedNextTicket()?.id == riding.id)
     }
 
     @Test func switchBoard_atPauseLimit_leavesTheReservation() throws {

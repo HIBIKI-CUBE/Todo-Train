@@ -142,7 +142,7 @@ extension SessionManager {
     /// The ticket just left behind becomes the next reservation. A plain `board` does not call this.
     private func reserveStoppedTicket(_ ticket: Ticket?, now: Date) throws {
         guard let ticket else { return }
-        try reserveNextRide(ticket: ticket, via: .riding, now: now)
+        try reserveNextRideAtHeadFromSwitch(ticket: ticket, now: now)
     }
 
     func startNewSession(
