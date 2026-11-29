@@ -433,32 +433,55 @@ enum TicketStampBundleLayout {
         return bounds.maxX <= safeRect.maxX - margin
     }
 
-    static func placement(spread: CGFloat, count: Int, screen: Screen) -> Placement {
-        let count = max(count, 1)
-        let compact = compactTicketSize()
-        let expanded = expandedTicketSize(
+    /// `fittedExpandedScale` の横収まり判定に使う枚数（枚数で券面サイズは変えない）。
+    static let openFanHorizontalStressCounts = [1, 3, 8, 20, 60]
+
+    /// Hub 券面に対する開いた扇の幅の割合 k（0…1）。
+    static func fittedExpandedScale(screen: Screen) -> CGFloat {
+        let hub = expandedTicketSize(
             hubColumnWidth: screen.hubColumnWidth,
             usableHeight: screen.usableHeight
         )
-        let ticket = ticketSize(compact: compact, expanded: expanded, spread: spread)
-        let radius = radius(compactWidth: compact.width, expandedWidth: expanded.width, spread: spread)
-        let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
-        let openStep = expandedPerCardStep(ticket: expanded)
-        let openRadius = fittedExpandedRadius(
-            ticket: expanded,
-            count: count,
-            step: openStep,
-            screen: screen
+        return fittedExpandedScale(screen: screen, hubTicket: hub)
+    }
+
+    static func openFanScaleAndGeometry(screen: Screen) -> (scale: CGFloat, ticketWidth: CGFloat, radius: CGFloat) {
+        let hub = expandedTicketSize(
+            hubColumnWidth: screen.hubColumnWidth,
+            usableHeight: screen.usableHeight
         )
+        let scale = fittedExpandedScale(screen: screen, hubTicket: hub)
+        let ticketWidth = hub.width * scale
+        return (scale, ticketWidth, ticketWidth * expandedRadiusRatio)
+    }
+
+    static func openExpandedTicketSize(screen: Screen) -> CGSize {
+        let hub = expandedTicketSize(
+            hubColumnWidth: screen.hubColumnWidth,
+            usableHeight: screen.usableHeight
+        )
+        let width = hub.width * fittedExpandedScale(screen: screen, hubTicket: hub)
+        return CGSize(width: width, height: MarsTicketSpec.height(forWidth: width))
+    }
+
+    static func placement(spread: CGFloat, count: Int, screen: Screen) -> Placement {
+        let count = max(count, 1)
+        let compact = compactTicketSize()
+        let openExpanded = openExpandedTicketSize(screen: screen)
+        let ticket = ticketSize(compact: compact, expanded: openExpanded, spread: spread)
+        let radius = radius(compactWidth: compact.width, expandedWidth: openExpanded.width, spread: spread)
+        let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
+        let openStep = expandedPerCardStep(ticket: openExpanded)
+        let openRadius = openExpanded.width * expandedRadiusRatio
         let openPivot = Self.pivot(
-            ticketWidth: expanded.width,
-            ticketHeight: expanded.height,
+            ticketWidth: openExpanded.width,
+            ticketHeight: openExpanded.height,
             radius: openRadius
         )
         let step = lerp(compactStep(count: count), openStep, spread)
         let folded = collapsedFrontOrigin(count: count, screen: screen)
         let opened = expandedFrontOrigin(
-            ticket: expanded,
+            ticket: openExpanded,
             count: count,
             step: openStep,
             radius: openRadius,
@@ -581,53 +604,70 @@ enum TicketStampBundleLayout {
         )
     }
 
-    /// 開いた扇が回転 0…overflow のどこでも左余白に収まる、いちばん大きい半径（上限は券面幅×`expandedRadiusRatio`）。
-    static func fittedExpandedRadius(
-        ticket: CGSize,
+    static func openFanHorizontallyClear(
         count: Int,
-        step: Double,
-        screen: Screen
-    ) -> CGFloat {
-        let maxRadius = ticket.width * expandedRadiusRatio
-        let cardCount = max(count, 1)
-        func leftClear(_ rotation: Double, placement: Placement) -> Bool {
-            let bounds = stackBounds(
-                count: cardCount,
-                placement: placement,
-                rotationOffsetDegrees: rotation
-            )
-            return bounds.minX >= screen.safeRect.minX + safeMargin - 0.001
-        }
-        func fits(_ radius: CGFloat) -> Bool {
-            let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
-            let origin = expandedFrontOrigin(
-                ticket: ticket,
-                count: cardCount,
-                step: step,
-                radius: radius,
-                pivot: pivot,
-                screen: screen
-            )
-            let placement = Placement(
-                ticket: ticket,
-                radius: radius,
-                pivot: pivot,
-                step: step,
-                frontOrigin: origin
-            )
-            guard bandStaysInSafeArea(count: cardCount, placement: placement, screen: screen) else {
-                return false
+        placement: Placement,
+        safeRect: CGRect,
+        rotationOffsetDegrees: Double = 0
+    ) -> Bool {
+        let left = safeRect.minX + safeMargin
+        let right = safeRect.maxX - safeMargin
+        guard count > 0 else { return true }
+        for focusIndex in 0..<count {
+            let focus = CGFloat(focusIndex)
+            for index in 0..<count {
+                let rect = liftedCardBounds(
+                    index: index,
+                    focus: focus,
+                    count: count,
+                    placement: placement,
+                    rotationOffsetDegrees: rotationOffsetDegrees
+                )
+                if rect.minX < left - 0.001 || rect.maxX > right + 0.001 {
+                    return false
+                }
             }
-            let overflow = overflowAngle(count: cardCount, placement: placement, safeRect: screen.safeRect)
-            for rotation in rotationOffsetsToCheck(overflowAngle: overflow) {
-                guard leftClear(rotation, placement: placement) else { return false }
+        }
+        return true
+    }
+
+    static func rotationOffsetsToCheck(overflowAngle: Double) -> [Double] {
+        guard overflowAngle > 0.001 else { return [0] }
+        return [0, overflowAngle * 0.25, overflowAngle * 0.5, overflowAngle * 0.75, overflowAngle]
+    }
+
+    private static func fittedExpandedScale(screen: Screen, hubTicket: CGSize) -> CGFloat {
+        let floor: CGFloat = 0.05
+        func ticket(at scale: CGFloat) -> CGSize {
+            let width = hubTicket.width * scale
+            return CGSize(width: width, height: MarsTicketSpec.height(forWidth: width))
+        }
+        func fits(_ scale: CGFloat) -> Bool {
+            let ticket = ticket(at: scale)
+            for cardCount in openFanHorizontalStressCounts {
+                let placement = openPlacement(count: cardCount, ticket: ticket, screen: screen)
+                let overflow = overflowAngle(
+                    count: cardCount,
+                    placement: placement,
+                    safeRect: screen.safeRect
+                )
+                for rotation in rotationOffsetsToCheck(overflowAngle: overflow) {
+                    guard openFanHorizontallyClear(
+                        count: cardCount,
+                        placement: placement,
+                        safeRect: screen.safeRect,
+                        rotationOffsetDegrees: rotation
+                    ) else {
+                        return false
+                    }
+                }
             }
             return true
         }
-        guard fits(maxRadius * 0.01) else { return maxRadius * 0.01 }
-        if fits(maxRadius) { return maxRadius }
-        var low = maxRadius * 0.01
-        var high = maxRadius
+        guard fits(floor) else { return floor }
+        if fits(1) { return 1 }
+        var low = floor
+        var high: CGFloat = 1
         for _ in 0..<28 {
             let mid = (low + high) / 2
             if fits(mid) {
@@ -639,9 +679,25 @@ enum TicketStampBundleLayout {
         return low
     }
 
-    static func rotationOffsetsToCheck(overflowAngle: Double) -> [Double] {
-        guard overflowAngle > 0.001 else { return [0] }
-        return [0, overflowAngle * 0.25, overflowAngle * 0.5, overflowAngle * 0.75, overflowAngle]
+    private static func openPlacement(count: Int, ticket: CGSize, screen: Screen) -> Placement {
+        let step = expandedPerCardStep(ticket: ticket)
+        let radius = ticket.width * expandedRadiusRatio
+        let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
+        let origin = expandedFrontOrigin(
+            ticket: ticket,
+            count: count,
+            step: step,
+            radius: radius,
+            pivot: pivot,
+            screen: screen
+        )
+        return Placement(
+            ticket: ticket,
+            radius: radius,
+            pivot: pivot,
+            step: step,
+            frontOrigin: origin
+        )
     }
 
     static func stackBounds(
@@ -705,17 +761,17 @@ enum TicketStampBundleLayout {
         let slots = Double(max(count - 1, 1))
         let ceiling = maxExpandedStepDegrees * slots
         let cardCount = max(count, 1)
+        let openTicket = openExpandedTicketSize(screen: screen)
         func fits(_ total: Double) -> Bool {
             let step = slots > 0 ? total / slots : 0
-            let radius = fittedExpandedRadius(
-                ticket: ticket,
-                count: cardCount,
-                step: step,
-                screen: screen
+            let radius = openTicket.width * expandedRadiusRatio
+            let pivot = pivot(
+                ticketWidth: openTicket.width,
+                ticketHeight: openTicket.height,
+                radius: radius
             )
-            let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
             let origin = expandedFrontOrigin(
-                ticket: ticket,
+                ticket: openTicket,
                 count: cardCount,
                 step: step,
                 radius: radius,
@@ -723,7 +779,7 @@ enum TicketStampBundleLayout {
                 screen: screen
             )
             let placement = Placement(
-                ticket: ticket,
+                ticket: openTicket,
                 radius: radius,
                 pivot: pivot,
                 step: step,
@@ -800,29 +856,16 @@ enum TicketStampBundleLayout {
         screen: Screen
     ) -> CGPoint {
         let safe = screen.safeRect.insetBy(dx: 1, dy: 0)
-        let columnX = screen.width - screen.hubColumnWidth
         let bounds = localStackBounds(ticket: ticket, pivot: pivot, step: step, count: max(count, 1))
         let stackHeight = bounds.maxY - bounds.minY
         let bottomAlignedY = screen.safeRect.maxY - bottomClearance - bounds.maxY
         let topAlignedY = safe.minY - bounds.minY
         let fitsInSafeHeight = stackHeight <= safe.height
-        var origin = CGPoint(
-            x: columnX + (screen.hubColumnWidth - ticket.width) / 2,
+        let rightLimit = screen.safeRect.maxX - safeMargin
+        return CGPoint(
+            x: rightLimit - ticket.width,
             y: (count <= 5 || fitsInSafeHeight) ? topAlignedY : bottomAlignedY
         )
-        let stackMaxX = origin.x + bounds.maxX
-        if stackMaxX > safe.maxX {
-            origin.x -= stackMaxX - safe.maxX
-        }
-        let leftLimit = screen.safeRect.minX + safeMargin
-        let stackMinX = origin.x + bounds.minX
-        if stackMinX < leftLimit {
-            let nudge = leftLimit - stackMinX
-            if origin.x + bounds.maxX + nudge <= safe.maxX + 0.01 {
-                origin.x += nudge
-            }
-        }
-        return origin
     }
 
     private static func localStackBounds(
