@@ -41,7 +41,7 @@ struct OpeningPanelTicketRow: Equatable, Identifiable, Sendable {
     var estimateMinutes: Int
     var actualMinutes: Int
     var similarCount: Int = 0
-    var similarMedianMinutes: Int = 0
+    var similarMedianMinutes: Int? = nil
     var daysBelow: Int = 0
     var arrival: OpeningPanelArrivalPlace = .empty
 }
@@ -121,18 +121,6 @@ enum OpeningPanelTickets {
         let estimate = max(estimatedSeconds / 60, 1)
         let actual = max(refined ?? medianMinutes ?? estimate, 1)
         return (estimate, actual)
-    }
-
-    static func resolveMinutes(
-        estimatedSeconds: Int,
-        samples: [TimeInterval],
-        refined: Int?
-    ) -> (estimate: Int, actual: Int) {
-        resolveMinutes(
-            estimatedSeconds: estimatedSeconds,
-            medianMinutes: BoardingForecast.predictedDuration(from: samples)?.minutes,
-            refined: refined
-        )
     }
 
     static func rows(
@@ -223,13 +211,13 @@ enum OpeningPanelTickets {
         settled && index < cut
     }
 
-    /// 似た乗車だけを数える。ほかの切符の到着が足りない行の中央値を埋めない。
+    /// 似た乗車の重み付き中央値と重みが正の件数。共有関数が nil のときは中央値 nil。
     static func similarRide(
         ticket: Ticket,
         sessions: [WorkSession],
         now: Date = .now,
         calendar: Calendar = .current
-    ) -> (count: Int, medianMinutes: Int) {
+    ) -> (count: Int, medianMinutes: Int?) {
         let selection = RideSimilarity.select(
             title: ticket.title,
             tagIDs: BoardingForecast.tagFilter(for: ticket) ?? [],
@@ -238,14 +226,15 @@ enum OpeningPanelTickets {
             now: now,
             calendar: calendar
         )
-        let matched = selection.chosen.filter(\.hasContentMatch).map(\.ride.activeSeconds)
-        let median = BoardingForecast.predictedDuration(from: matched)?.minutes ?? 0
-        return (matched.count, median)
+        let weighted = EstimateHeuristic.weightedSamples(scored: selection.scored, at: now)
+        let estimate = EstimateHeuristic.weightedEstimate(from: weighted)
+        let median = BoardingForecast.predictedDuration(from: estimate)?.minutes
+        return (estimate?.contributorCount ?? weighted.count, median)
     }
 
-    /// 見積もりと、似た乗車が 3 回以上のときの中央値。足りなければ `--`。
-    static func pair(estimate: Int, similarCount: Int, median: Int) -> OpeningPanelTicketPair {
-        let shown = similarCount >= EstimateHeuristic.minimumSampleCount ? "\(max(median, 0))" : "--"
+    /// 見積もりと、重み付き中央値。共有関数が nil なら `--`。
+    static func pair(estimate: Int, median: Int?) -> OpeningPanelTicketPair {
+        let shown = median.map { "\(max($0, 0))" } ?? "--"
         return OpeningPanelTicketPair(estimate: "\(max(estimate, 0))", median: shown)
     }
 
@@ -778,7 +767,6 @@ private struct OpeningPanelTicketRowView: View {
             let fade = OpeningPanelTickets.rowOpacity(index: index, cut: cut)
             let pair = OpeningPanelTickets.pair(
                 estimate: row.estimateMinutes,
-                similarCount: row.similarCount,
                 median: row.similarMedianMinutes
             )
             HStack(spacing: OpeningPanelTicketMetrics.rowGap) {
@@ -851,7 +839,6 @@ private struct OpeningPanelTicketRowView: View {
         guard case .ticket(let row) = slot else { return "" }
         let pair = OpeningPanelTickets.pair(
             estimate: row.estimateMinutes,
-            similarCount: row.similarCount,
             median: row.similarMedianMinutes
         )
         var parts = ["\(pair.estimate)/\(pair.median)"]

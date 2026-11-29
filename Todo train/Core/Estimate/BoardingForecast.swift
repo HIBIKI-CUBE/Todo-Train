@@ -61,10 +61,13 @@ enum BoardingForecast {
             now: now,
             calendar: calendar
         )
+        let weighted = EstimateHeuristic.weightedSamples(scored: selection.scored, at: now)
+        let estimate = EstimateHeuristic.weightedEstimate(from: weighted)
         return make(
             now: now,
             estimatedSeconds: ticket.estimatedSeconds,
-            samples: selection.chosen.map(\.ride.activeSeconds)
+            estimate: estimate,
+            contributorCount: weighted.count
         )
     }
 
@@ -83,28 +86,32 @@ enum BoardingForecast {
             now: now,
             calendar: calendar
         )
+        let weighted = EstimateHeuristic.weightedSamples(scored: selection.scored, at: now)
+        let estimate = EstimateHeuristic.weightedEstimate(from: weighted)
         return make(
             now: now,
             estimatedSeconds: estimatedSeconds,
-            samples: selection.chosen.map(\.ride.activeSeconds)
+            estimate: estimate,
+            contributorCount: weighted.count
         )
     }
 
-    static func make(
+    private static func make(
         now: Date,
         estimatedSeconds: Int,
-        samples: [TimeInterval]
+        estimate: EstimateHeuristic.WeightedEstimate?,
+        contributorCount: Int
     ) -> Snapshot {
-        let estimate = max(estimatedSeconds, 0)
-        let scheduledMinutes = max(estimate / 60, 1)
-        let scheduledArrival = now.addingTimeInterval(TimeInterval(estimate))
-        guard let predicted = predictedDuration(from: samples) else {
+        let scheduled = max(estimatedSeconds, 0)
+        let scheduledMinutes = max(scheduled / 60, 1)
+        let scheduledArrival = now.addingTimeInterval(TimeInterval(scheduled))
+        guard let predicted = predictedDuration(from: estimate) else {
             return Snapshot(
                 scheduledArrival: scheduledArrival,
                 scheduledMinutes: scheduledMinutes,
                 predictedArrival: nil,
                 predictedMinutes: nil,
-                sampleCount: samples.count
+                sampleCount: contributorCount
             )
         }
         return Snapshot(
@@ -116,16 +123,13 @@ enum BoardingForecast {
         )
     }
 
-    /// Median minutes, not snapped to presets. Nil below the heuristic sample floor.
-    static func predictedDuration(
-        from samples: [TimeInterval]
+    /// Weighted median minutes, not snapped to presets. Nil below the n_eff floor.
+    nonisolated static func predictedDuration(
+        from estimate: EstimateHeuristic.WeightedEstimate?
     ) -> (seconds: TimeInterval, minutes: Int, sampleCount: Int)? {
-        guard samples.count >= EstimateHeuristic.minimumSampleCount,
-              let median = EstimateHeuristic.medianSeconds(samples) else {
-            return nil
-        }
-        let minutes = max(Int((median / 60).rounded()), 1)
-        return (median, minutes, samples.count)
+        guard let estimate else { return nil }
+        let minutes = max(Int((estimate.seconds / 60).rounded()), 1)
+        return (estimate.seconds, minutes, estimate.contributorCount)
     }
 
     static func timeString(from date: Date, timeZone: TimeZone = .current) -> String {
@@ -172,11 +176,12 @@ enum BoardingForecast {
             now: now,
             calendar: calendar
         )
-        let chosenIDs = Set(selection.chosen.map(\.ride.id))
-        let chosen = selection.eligible.filter { chosenIDs.contains($0.id) }
-        guard let predicted = predictedDuration(from: chosen.map(\.activeSeconds)) else {
+        guard let estimate = EstimateHeuristic.weightedEstimate(scored: selection.scored, at: now),
+              let predicted = predictedDuration(from: estimate) else {
             return nil
         }
+        let contributorIDs = Set(estimate.contributors.map(\.ride.id))
+        let chosen = selection.eligible.filter { contributorIDs.contains($0.id) }
         return ArrivalForecast.context(
             ticket: ticket,
             rides: chosen,

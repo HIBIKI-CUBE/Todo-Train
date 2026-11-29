@@ -27,9 +27,9 @@ struct OpeningPanelSequenceTests {
 
     @Test func lineUsesEstimateAndThirtyPercentWhenSimilarRidesAreFew() {
         let order = [
-            stat(estimate: 40, count: 0, median: 0, spread: 0),
-            stat(estimate: 40, count: 1, median: 0, spread: 0),
-            stat(estimate: 40, count: 2, median: 99, spread: 99),
+            stat(estimate: 40, count: 0, median: nil, spread: 0),
+            stat(estimate: 40, count: 1, median: nil, spread: 0),
+            stat(estimate: 40, count: 4, median: nil, spread: 99),
         ]
         let line = OpeningPanelSequenceMath.lineIndex(order: order, freeMinutes: 70)
         let z = OpeningPanelSequenceMath.z90
@@ -41,10 +41,78 @@ struct OpeningPanelSequenceTests {
         #expect(OpeningPanelSequenceMath.meanMinutes(order[2]) == 40)
     }
 
-    @Test func spreadIsThePopulationDeviationInMinutes() {
-        let samples: [TimeInterval] = [0, 60, 120]
-        #expect(abs(OpeningPanelSequenceMath.spreadMinutes(samples) - (2.0 / 3.0).squareRoot()) < 1e-9)
-        #expect(OpeningPanelSequenceMath.spreadMinutes([60, 60]) == 0)
+    @Test func spreadIsTheWeightedPopulationDeviationInMinutes() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let equalSamples = [0.0, 60.0, 120.0].map { seconds in
+            EstimateHeuristic.WeightedSample(
+                ride: RideSimilarity.Ride(
+                    id: UUID(),
+                    ticketID: UUID(),
+                    title: "T",
+                    tagIDs: [],
+                    lineageGroupID: nil,
+                    startedAt: now,
+                    activeSeconds: seconds
+                ),
+                weight: 1.0
+            )
+        }
+        let equalEstimate = EstimateHeuristic.weightedEstimate(from: equalSamples)
+        #expect(abs(OpeningPanelSequenceMath.spreadMinutes(from: equalEstimate) - (2.0 / 3.0).squareRoot()) < 1e-9)
+
+        let twoSamples = Array(equalSamples.prefix(2))
+        #expect(OpeningPanelSequenceMath.spreadMinutes(from: EstimateHeuristic.weightedEstimate(from: twoSamples)) == 0)
+
+        let weightedSamples = [
+            (0.0, 1.5),
+            (0.0, 1.5),
+            (0.0, 1.5),
+            (240.0, 0.5),
+        ].map { seconds, weight in
+            EstimateHeuristic.WeightedSample(
+                ride: RideSimilarity.Ride(
+                    id: UUID(),
+                    ticketID: UUID(),
+                    title: "T",
+                    tagIDs: [],
+                    lineageGroupID: nil,
+                    startedAt: now,
+                    activeSeconds: seconds
+                ),
+                weight: weight
+            )
+        }
+        // 重み合計 4.5:0.5 で [0, 4] 分 (n_eff = 25/7 >= 3) -> 加重平均 0.4 分、分散 1.44 -> 標準偏差 1.2 分。
+        let weightedEstimate = EstimateHeuristic.weightedEstimate(from: weightedSamples)
+        #expect(abs(OpeningPanelSequenceMath.spreadMinutes(from: weightedEstimate) - 1.2) < 1e-9)
+    }
+
+    @Test func statLeavesMedianNilWhenEffectiveSampleIsBelowThree() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let own = Ticket(title: "報告書", estimatedSeconds: 25 * 60, sortOrder: 0)
+        let partial = Ticket(title: "報告のみ", estimatedSeconds: 10 * 60, sortOrder: 1)
+        let weakDate = now.addingTimeInterval(-42 * 86_400)
+        let ownSession = WorkSession(startedAt: now, estimatedSecondsAtStart: 25 * 60, ticket: own)
+        ownSession.endedAt = now.addingTimeInterval(25 * 60)
+        ownSession.outcome = .arrived
+        ownSession.accumulatedActiveSeconds = 25 * 60
+        let weakSessions = (0..<3).map { index -> WorkSession in
+            let session = WorkSession(startedAt: weakDate, estimatedSecondsAtStart: 10 * 60, ticket: partial)
+            session.endedAt = weakDate.addingTimeInterval(Double((10 + index) * 60))
+            session.outcome = .arrived
+            session.accumulatedActiveSeconds = Double((10 + index) * 60)
+            return session
+        }
+        let stat = OpeningPanelSequenceStat.make(
+            ticket: own,
+            sessions: [ownSession] + weakSessions,
+            now: now,
+            calendar: Calendar(identifier: .gregorian),
+            daysBelow: 0
+        )
+        #expect(stat.similarCount == 4)
+        #expect(stat.similarMedianMinutes == nil)
+        #expect(stat.similarSpreadMinutes == 0)
     }
 
     @Test func lineIgnoresPassingPlansBecauseTheyAreNotAnInput() {
@@ -126,11 +194,11 @@ struct OpeningPanelSequenceTests {
 
     @Test func sixteenExampleTicketsFinishInAboutTwentyThreePresses() throws {
         let ids = (0..<16).map { _ in UUID() }
-        let rows: [(Int, Int, Int, Double)] = [
+        let rows: [(Int, Int?, Int, Double)] = [
             (45, 52, 6, 12), (30, 28, 9, 6), (15, 18, 12, 5), (60, 75, 4, 20),
-            (20, 0, 1, 0), (25, 22, 5, 6), (30, 35, 7, 8), (40, 45, 3, 12),
-            (10, 0, 0, 0), (5, 0, 2, 0), (60, 80, 3, 25), (45, 0, 0, 0),
-            (30, 40, 4, 10), (50, 60, 8, 15), (30, 30, 10, 6), (40, 0, 1, 0),
+            (20, nil, 1, 0), (25, 22, 5, 6), (30, 35, 7, 8), (40, 45, 3, 12),
+            (10, nil, 0, 0), (5, nil, 2, 0), (60, 80, 3, 25), (45, nil, 0, 0),
+            (30, 40, 4, 10), (50, 60, 8, 15), (30, 30, 10, 6), (40, nil, 1, 0),
         ]
         let stats = zip(ids, rows).map { id, row in
             stat(id: id, estimate: row.0, count: row.2, median: row.1, spread: row.3)
@@ -444,7 +512,7 @@ struct OpeningPanelSequenceTests {
         id: UUID = UUID(),
         estimate: Int,
         count: Int,
-        median: Int,
+        median: Int?,
         spread: Double
     ) -> OpeningPanelSequenceStat {
         OpeningPanelSequenceStat(

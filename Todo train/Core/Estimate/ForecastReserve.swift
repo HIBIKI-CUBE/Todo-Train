@@ -153,7 +153,7 @@ nonisolated struct ForecastReservePlan: Equatable, Sendable {
 
 nonisolated enum ForecastReserve {
     static let rideSummaryMethod = 1
-    static let arrivalMethod = 1
+    static let arrivalMethod = 2
 
     static func isEligible(_ ride: ForecastRideSource) -> Bool {
         guard ride.outcomeArrived, ride.endedAt != nil else { return false }
@@ -466,13 +466,12 @@ nonisolated enum ForecastComputation {
             rides: features,
             calendar: input.calendar
         )
-        let chosen = RideSimilarity.ridesForEstimate(ranked)
-        let predicted = BoardingForecast.predictedDuration(from: chosen.map(\.ride.activeSeconds))
-        guard let predicted else {
+        guard let estimate = EstimateHeuristic.weightedEstimate(scored: ranked, at: input.now),
+              let predicted = BoardingForecast.predictedDuration(from: estimate) else {
             return Prediction(medianMinutes: nil, context: nil)
         }
-        let chosenIDs = Set(chosen.map(\.ride.id))
-        let pooled = eligible.filter { chosenIDs.contains($0.sessionID) }.map(arrivedRide)
+        let contributorIDs = Set(estimate.contributors.map(\.ride.id))
+        let pooled = eligible.filter { contributorIDs.contains($0.sessionID) }.map(arrivedRide)
         let context = ArrivalForecast.context(
             title: input.ticket.title,
             tagNames: input.ticket.tagNames,

@@ -678,8 +678,8 @@ nonisolated enum PDCAExport {
             titleNGram: scored.cues.titleNGram,
             tag: scored.cues.tag,
             lineage: scored.cues.lineage,
-            hourBand: scored.cues.hourBand,
-            dayKind: scored.cues.dayKind
+            hourBand: scored.cues.hourAffinity,
+            dayKind: 0
         )
     }
 

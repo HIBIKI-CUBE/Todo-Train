@@ -308,6 +308,127 @@ struct ForecastReserveTests {
         #expect(output.prediction.medianMinutes == expected.predictedMinutes)
     }
 
+    @Test func offMainMedianUsesWeightedHalfLifeAndEffectiveThreshold() async {
+        let ticketA = UUID()
+        let ticketOther = UUID()
+        let ticketUnrelated = UUID()
+        let calendar = Calendar(identifier: .gregorian)
+        let recent = day.addingTimeInterval(-3_600)
+        let old = day.addingTimeInterval(-14 * 86_400 - 3_600)
+
+        let recentRide = ForecastRideSource(
+            sessionID: UUID(),
+            ticketID: ticketA,
+            title: "レビュー",
+            tagIDs: [],
+            startedAt: recent,
+            endedAt: recent.addingTimeInterval(20 * 60),
+            activeSeconds: 20 * 60,
+            estimatedSeconds: 30 * 60,
+            budgetSeconds: 30 * 60,
+            extensionAddedSeconds: 0,
+            extensionReasons: [],
+            punctuality: .onTime,
+            pauseInputSeconds: 0,
+            outcomeArrived: true,
+            pauses: []
+        )
+        let oldRideA = ForecastRideSource(
+            sessionID: UUID(),
+            ticketID: ticketA,
+            title: "レビュー",
+            tagIDs: [],
+            startedAt: old,
+            endedAt: old.addingTimeInterval(40 * 60),
+            activeSeconds: 40 * 60,
+            estimatedSeconds: 30 * 60,
+            budgetSeconds: 30 * 60,
+            extensionAddedSeconds: 0,
+            extensionReasons: [],
+            punctuality: .onTime,
+            pauseInputSeconds: 0,
+            outcomeArrived: true,
+            pauses: []
+        )
+        let recentRide2 = ForecastRideSource(
+            sessionID: UUID(),
+            ticketID: ticketA,
+            title: "レビュー",
+            tagIDs: [],
+            startedAt: recent,
+            endedAt: recent.addingTimeInterval(22 * 60),
+            activeSeconds: 22 * 60,
+            estimatedSeconds: 30 * 60,
+            budgetSeconds: 30 * 60,
+            extensionAddedSeconds: 0,
+            extensionReasons: [],
+            punctuality: .onTime,
+            pauseInputSeconds: 0,
+            outcomeArrived: true,
+            pauses: []
+        )
+        let recentRide3 = ForecastRideSource(
+            sessionID: UUID(),
+            ticketID: ticketA,
+            title: "レビュー",
+            tagIDs: [],
+            startedAt: recent,
+            endedAt: recent.addingTimeInterval(24 * 60),
+            activeSeconds: 24 * 60,
+            estimatedSeconds: 30 * 60,
+            budgetSeconds: 30 * 60,
+            extensionAddedSeconds: 0,
+            extensionReasons: [],
+            punctuality: .onTime,
+            pauseInputSeconds: 0,
+            outcomeArrived: true,
+            pauses: []
+        )
+        let unrelated = ForecastRideSource(
+            sessionID: UUID(),
+            ticketID: ticketUnrelated,
+            title: "無関係",
+            tagIDs: [],
+            startedAt: recent,
+            endedAt: recent.addingTimeInterval(99 * 60),
+            activeSeconds: 99 * 60,
+            estimatedSeconds: 30 * 60,
+            budgetSeconds: 30 * 60,
+            extensionAddedSeconds: 0,
+            extensionReasons: [],
+            punctuality: .onTime,
+            pauseInputSeconds: 0,
+            outcomeArrived: true,
+            pauses: []
+        )
+
+        let passing = await ForecastComputation.evaluate(
+            ForecastComputation.Input(
+                ticket: ticket(ticketA, title: "レビュー", sort: 0),
+                rides: [recentRide, recentRide2, recentRide3, oldRideA, unrelated],
+                ticketIDs: [ticketA, ticketUnrelated],
+                links: [],
+                now: day,
+                calendar: calendar
+            )
+        )
+        #expect(passing.prediction.medianMinutes == 22)
+
+        // 寄与が 2 本だけでは n_eff < 3 になり、無関係便が何本あっても nil のまま。
+        let belowThreshold = await ForecastComputation.evaluate(
+            ForecastComputation.Input(
+                ticket: ticket(ticketOther, title: "レビュー", sort: 1),
+                rides: [recentRide, recentRide2, unrelated],
+                ticketIDs: [ticketA, ticketOther, ticketUnrelated],
+                links: [],
+                now: day,
+                calendar: calendar
+            )
+        )
+        #expect(belowThreshold.prediction.medianMinutes == nil)
+        #expect(belowThreshold.prediction.context == nil)
+    }
+
     @Test func durationWhileComputingShowsThePreviousValueOrStaysEmpty() {
         let previous = OpeningPanelTickets.durationPresentation(
             arrival: .previous(40),

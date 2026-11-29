@@ -26,10 +26,9 @@ struct OpeningPanelTicketsTests {
     }
 
     @Test func actualMinutes_useMedianThenArrivalRefine() {
-        let samples: [TimeInterval] = [10 * 60, 20 * 60, 40 * 60]
         let median = OpeningPanelTickets.resolveMinutes(
             estimatedSeconds: 45 * 60,
-            samples: samples,
+            medianMinutes: 20,
             refined: nil
         )
         #expect(median.estimate == 45)
@@ -37,14 +36,14 @@ struct OpeningPanelTicketsTests {
 
         let refined = OpeningPanelTickets.resolveMinutes(
             estimatedSeconds: 45 * 60,
-            samples: samples,
+            medianMinutes: 20,
             refined: 28
         )
         #expect(refined.actual == 28)
 
         let none = OpeningPanelTickets.resolveMinutes(
             estimatedSeconds: 45 * 60,
-            samples: [],
+            medianMinutes: nil,
             refined: nil
         )
         #expect(none.actual == 45)
@@ -146,9 +145,9 @@ struct OpeningPanelTicketsTests {
     }
 
     @Test func waitingRows_showEstimateOverMedianAndAShortTail() {
-        let few = OpeningPanelTickets.pair(estimate: 20, similarCount: 1, median: 0)
+        let few = OpeningPanelTickets.pair(estimate: 20, median: nil)
         #expect(few == OpeningPanelTicketPair(estimate: "20", median: "--"))
-        let enough = OpeningPanelTickets.pair(estimate: 45, similarCount: 6, median: 52)
+        let enough = OpeningPanelTickets.pair(estimate: 45, median: 52)
         #expect(enough == OpeningPanelTicketPair(estimate: "45", median: "52"))
         #expect(OpeningPanelTickets.readout(today: 3, total: 16, freeMinutes: 180) == "TODAY 3/16 · 空き3:00")
         #expect(OpeningPanelTickets.readout(today: 0, total: 4, freeMinutes: 5) == "TODAY 0/4 · 空き0:05")
@@ -206,12 +205,39 @@ struct OpeningPanelTicketsTests {
         #expect(matched.count == 3)
         #expect(matched.medianMinutes == 24)
         let unmatched = OpeningPanelTickets.similarRide(ticket: other, sessions: sessions, now: now)
-        #expect(unmatched.count < EstimateHeuristic.minimumSampleCount)
+        #expect(unmatched.count == 0)
+        #expect(unmatched.medianMinutes == nil)
         let pair = OpeningPanelTickets.pair(
             estimate: 10,
-            similarCount: unmatched.count,
             median: unmatched.medianMinutes
         )
         #expect(pair.median == "--")
+    }
+
+    @Test func similarRide_showsDashesWhenContributorsReachThreeButEffectiveSampleIsBelowThree() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let own = Ticket(title: "報告書", estimatedSeconds: 25 * 60, sortOrder: 0)
+        let partial = Ticket(title: "報告のみ", estimatedSeconds: 10 * 60, sortOrder: 1)
+        let weakDate = now.addingTimeInterval(-42 * 86_400)
+        let ownSession = WorkSession(startedAt: now, estimatedSecondsAtStart: 25 * 60, ticket: own)
+        ownSession.endedAt = now.addingTimeInterval(25 * 60)
+        ownSession.outcome = .arrived
+        ownSession.accumulatedActiveSeconds = 25 * 60
+        let weakSessions = (0..<3).map { index -> WorkSession in
+            let session = WorkSession(startedAt: weakDate, estimatedSecondsAtStart: 10 * 60, ticket: partial)
+            session.endedAt = weakDate.addingTimeInterval(Double((10 + index) * 60))
+            session.outcome = .arrived
+            session.accumulatedActiveSeconds = Double((10 + index) * 60)
+            return session
+        }
+        let result = OpeningPanelTickets.similarRide(
+            ticket: own,
+            sessions: [ownSession] + weakSessions,
+            now: now
+        )
+        #expect(result.count == 4)
+        #expect(result.medianMinutes == nil)
+        let pair = OpeningPanelTickets.pair(estimate: 25, median: result.medianMinutes)
+        #expect(pair == OpeningPanelTicketPair(estimate: "25", median: "--"))
     }
 }
