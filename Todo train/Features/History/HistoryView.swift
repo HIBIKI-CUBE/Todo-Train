@@ -355,6 +355,7 @@ struct HistoryView: View {
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.frame(in: .named(Self.historyRootCoordinateSpace)).minY
+                    + (rideDensity.showsColumnHeader ? rideDensity.columnHeaderHeight : 0)
             } action: { minY in
                 let clamped = max(0, minY)
                 guard abs(clamped - dayHeaderHeight) > 0.5 else { return }

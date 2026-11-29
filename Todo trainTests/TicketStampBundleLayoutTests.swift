@@ -403,7 +403,8 @@ struct TicketStampBundleLayoutTests {
             let boundaryFocus = TicketStampBundleLayout.focus(at: boundary, placement: place, count: count)
             #expect(abs(boundaryFocus - 1.5) < 0.05)
 
-            let farAbove = CGPoint(x: place.frontOrigin.x + place.ticket.width / 2, y: screen.safeRect.minY - 80)
+            let topCard = screenTopMid(0)
+            let farAbove = CGPoint(x: topCard.x, y: screen.safeRect.minY - 80)
             #expect(TicketStampBundleLayout.focus(at: farAbove, placement: place, count: count) == 0)
             let farBelow = CGPoint(x: place.frontOrigin.x + place.ticket.width / 2, y: screen.height + 40)
             #expect(TicketStampBundleLayout.focus(at: farBelow, placement: place, count: count) == CGFloat(count - 1))
@@ -460,7 +461,7 @@ struct TicketStampBundleLayoutTests {
     @Test func openFanStaysBelowTopObstacle() {
         var historyPortrait = portraitScreen()
         historyPortrait.safeTop = 103
-        historyPortrait.topObstacle = 182
+        historyPortrait.topObstacle = 226
         var historyLandscape = landscapeScreen()
         historyLandscape.safeTop = 44
         historyLandscape.topObstacle = 138
@@ -477,6 +478,42 @@ struct TicketStampBundleLayoutTests {
                         safeRect: screen.safeRect
                     )
                 )
+            }
+        }
+    }
+
+    @Test func openFanLeavesEveryRearCardTitleVisible() {
+        var historyPortrait = portraitScreen()
+        historyPortrait.safeTop = 103
+        historyPortrait.topObstacle = 226
+        for screen in [portraitScreen(), historyPortrait, landscapeScreen()] {
+            for count in [5, 20] {
+                let place = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
+                let visibleBand = TicketStampBundleLayout.visibleRearBandHeight(
+                    ticketWidth: place.ticket.width,
+                    ticketHeight: place.ticket.height,
+                    step: place.step
+                )
+                let titleRowHeight = TicketStampBundleLayout.titleRowHeight(ticketWidth: place.ticket.width)
+                let titleRowBottomY = TicketStampBundleLayout.titleRowBottomY(ticketWidth: place.ticket.width)
+                #expect(visibleBand >= titleRowHeight)
+                #expect(visibleBand >= titleRowBottomY - 0.5)
+                #expect(
+                    TicketStampBundleLayout.titleRowIsClear(
+                        ticketWidth: place.ticket.width,
+                        ticketHeight: place.ticket.height,
+                        step: place.step
+                    )
+                )
+                #expect(
+                    TicketStampBundleLayout.rightEdgeIsClear(
+                        count: count,
+                        placement: place,
+                        safeRect: screen.safeRect
+                    )
+                )
+                let bounds = TicketStampBundleLayout.stackBounds(count: count, placement: place)
+                #expect(bounds.minY >= screen.safeRect.minY - 0.01)
             }
         }
     }

@@ -278,6 +278,73 @@ enum TicketStampBundleLayout {
         return CGPoint(x: x, y: y)
     }
 
+    static func titleRowHeight(ticketWidth: CGFloat) -> CGFloat {
+        MarsTicketSpec.titlePointSize * (ticketWidth / baseWidth)
+    }
+
+    static func titleRowBottomY(ticketWidth: CGFloat) -> CGFloat {
+        let scale = ticketWidth / baseWidth
+        return (
+            MarsTicketSpec.contentPad
+                + MarsTicketSpec.durationTrackHeight
+                + 6
+                + MarsTicketSpec.titlePointSize * 1.2
+        ) * scale
+    }
+
+    /// 1 枚奥の切符の題名行（上余白・時間帯・題名行高）が、手前の券面の上端より上に出る角度か。
+    static func titleRowIsClear(
+        ticketWidth: CGFloat,
+        ticketHeight: CGFloat,
+        step: Double
+    ) -> Bool {
+        let radius = ticketWidth * expandedRadiusRatio
+        let pivot = pivot(ticketWidth: ticketWidth, ticketHeight: ticketHeight, radius: radius)
+        let titleX = MarsTicketSpec.contentPad * (ticketWidth / baseWidth)
+        let target = CGPoint(x: titleX, y: titleRowBottomY(ticketWidth: ticketWidth))
+        let rotated = rotate(target, around: pivot, degrees: step)
+        return rotated.y <= 0
+    }
+
+    /// 隣り合う奥の切符同士で、題名の位置において手前より上に見えている帯の高さ。
+    static func visibleRearBandHeight(
+        ticketWidth: CGFloat,
+        ticketHeight: CGFloat,
+        step: Double
+    ) -> CGFloat {
+        let radius = ticketWidth * expandedRadiusRatio
+        let pivot = pivot(ticketWidth: ticketWidth, ticketHeight: ticketHeight, radius: radius)
+        let titleX = MarsTicketSpec.contentPad * (ticketWidth / baseWidth)
+        let rotatedTop = rotate(CGPoint(x: titleX, y: 0), around: pivot, degrees: step)
+        return max(0, -rotatedTop.y)
+    }
+
+    static func titleClearStepDegrees(ticketWidth: CGFloat, ticketHeight: CGFloat) -> Double {
+        let ceiling = maxExpandedStepDegrees
+        guard titleRowIsClear(
+            ticketWidth: ticketWidth,
+            ticketHeight: ticketHeight,
+            step: ceiling
+        ) else {
+            return ceiling
+        }
+        var low = 0.0
+        var high = ceiling
+        for _ in 0..<24 {
+            let mid = (low + high) / 2
+            if titleRowIsClear(
+                ticketWidth: ticketWidth,
+                ticketHeight: ticketHeight,
+                step: mid
+            ) {
+                high = mid
+            } else {
+                low = mid
+            }
+        }
+        return high
+    }
+
     /// 角判の「定時」の下端。風景印を luxury 1 で置いた位置。
     static func onTimeTitleBottomCenter(ticketWidth: CGFloat, ticketHeight: CGFloat) -> CGPoint {
         let side = min(ticketWidth, ticketHeight) * cornerSealSideRatio
@@ -379,9 +446,14 @@ enum TicketStampBundleLayout {
     static func placement(spread: CGFloat, count: Int, screen: Screen) -> Placement {
         let count = max(count, 1)
         let compact = compactTicketSize()
-        let expanded = expandedTicketSize(
+        let naturalExpanded = expandedTicketSize(
             hubColumnWidth: screen.hubColumnWidth,
             usableHeight: screen.usableHeight
+        )
+        let expanded = fittedExpandedTicketSize(
+            count: count,
+            natural: naturalExpanded,
+            screen: screen
         )
         let ticket = ticketSize(compact: compact, expanded: expanded, spread: spread)
         let radius = radius(compactWidth: compact.width, expandedWidth: expanded.width, spread: spread)
@@ -413,6 +485,54 @@ enum TicketStampBundleLayout {
                 y: lerp(folded.y, opened.y, spread)
             )
         )
+    }
+
+    private static func fittedExpandedTicketSize(
+        count: Int,
+        natural: CGSize,
+        screen: Screen
+    ) -> CGSize {
+        guard count > 1 else { return natural }
+        func fitsWidth(_ width: CGFloat) -> Bool {
+            let size = CGSize(width: width, height: MarsTicketSpec.height(forWidth: width))
+            let step = titleClearStepDegrees(ticketWidth: size.width, ticketHeight: size.height)
+            let radius = size.width * expandedRadiusRatio
+            let pivot = Self.pivot(ticketWidth: size.width, ticketHeight: size.height, radius: radius)
+            let origin = expandedFrontOrigin(
+                ticket: size,
+                count: count,
+                step: step,
+                radius: radius,
+                pivot: pivot,
+                screen: screen
+            )
+            let placement = Placement(
+                ticket: size,
+                radius: radius,
+                pivot: pivot,
+                step: step,
+                frontOrigin: origin
+            )
+            return bandStaysInSafeArea(count: count, placement: placement, screen: screen)
+        }
+        if fitsWidth(natural.width) {
+            return natural
+        }
+        let minWidth = min(natural.width, 48)
+        guard fitsWidth(minWidth) else {
+            return CGSize(width: minWidth, height: MarsTicketSpec.height(forWidth: minWidth))
+        }
+        var low = minWidth
+        var high = natural.width
+        for _ in 0..<24 {
+            let mid = (low + high) / 2
+            if fitsWidth(mid) {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        return CGSize(width: low, height: MarsTicketSpec.height(forWidth: low))
     }
 
     static func frontRect(_ placement: Placement) -> CGRect {
