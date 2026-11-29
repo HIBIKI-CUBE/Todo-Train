@@ -12,10 +12,8 @@ import TodoTrainTicketUI
 enum TicketStampBundleDeckStyle {
     /// 運行終了。たたんだ帯はタイムラインの下。開くと前面に重なる。
     case shutdown
-    /// 履歴 1 日。短いタップでビューア、横になぞるとその場の扇。
+    /// 履歴 1 日。触れると原寸の扇に開き、弧をなぞってめくり、離すと畳む。
     case historyStrip
-    /// 全画面ビューア。扇は開いたまま。
-    case viewer
 }
 
 struct TicketStampBundleSpreadPreference: PreferenceKey {
@@ -30,18 +28,18 @@ struct TicketStampBundleDeckView: View {
     @Binding var focusIndex: Int
     var style: TicketStampBundleDeckStyle
     var dayBoundaries: Set<Int> = []
-    var onSelect: (TicketStampBundleAssembly.Stamp) -> Void = { _ in }
-    var onOpenViewer: (() -> Void)? = nil
-    /// 横と決めたあいだ、ビューアの縦操作を止める。
-    var verticalGesturesLocked: Binding<Bool> = .constant(false)
     /// 指が乗っているあいだ true。履歴の日送りを止める。
     var bundleTouching: Binding<Bool> = .constant(false)
     /// スクショ用。指定した spread で止める。
     var pinnedSpread: CGFloat? = nil
     /// スクショ用。0 が最古、1 が最新。
     var pinnedFocusUnit: CGFloat? = nil
+    /// スクショ用。開いた扇の指の縦位置。0 が上端、1 が下端。
+    var pinnedFingerS: CGFloat? = nil
     /// 開閉の録画用。開いて、最古までなぞって、最新側へなぞって、畳む。
     var playsSpreadDemo: Bool = false
+    /// 画面内の上見出し。ナビゲーションバーは安全領域の上端に含める。
+    var topObstacle: CGFloat = 0
     /// 画面内の下ボタン。タブバーは安全領域の下端に含める。
     var bottomObstacle: CGFloat = 0
 
@@ -55,19 +53,20 @@ struct TicketStampBundleDeckView: View {
     @State private var selectionPulse = 0
     @State private var boundaryPulse = 0
     @State private var fanOpenPulse = 0
-    @State private var viewportWidth: CGFloat = 390
+    @State private var fanRotationOffset: Double = 0
     @State private var touch = TouchTracking()
     /// `ignoresSafeArea` の GeometryReader は下端を 0 にする。UIKit の値を使う。
     @State private var safeInsets = EdgeInsets()
     @State private var didMeasureSafeArea = false
     @GestureState private var isTouching = false
 
+    private static let fanCoordinateSpace = "ticketStampBundleFan"
+
     private var renderedSpread: CGFloat {
         if playsSpreadDemo { return spread }
         if let pinnedSpread {
             return min(1, max(0, pinnedSpread))
         }
-        if style == .viewer { return 1 }
         return spread
     }
 
@@ -88,10 +87,6 @@ struct TicketStampBundleDeckView: View {
                             didMeasureSafeArea = true
                         }
                     }
-                }
-                .onAppear { viewportWidth = screen.width }
-                .onChange(of: screen.width) { _, width in
-                    viewportWidth = width
                 }
         }
         .onAppear(perform: alignFocus)
@@ -124,7 +119,6 @@ struct TicketStampBundleDeckView: View {
                     commitRelease()
                 } else {
                     touch.active = false
-                    verticalGesturesLocked.wrappedValue = false
                     endSession(.cancelled, animated: true)
                 }
             }
@@ -173,6 +167,7 @@ struct TicketStampBundleDeckView: View {
             safeLeading: safeInsets.leading,
             safeTrailing: safeInsets.trailing,
             safeBottom: safeInsets.bottom,
+            topObstacle: topObstacle,
             bottomObstacle: bottomObstacle,
             hubColumnWidth: TicketStampBundleLayout.hubColumnWidth(
                 containerWidth: geo.size.width,
@@ -188,6 +183,7 @@ struct TicketStampBundleDeckView: View {
             interactiveFan(screen: screen)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .coordinateSpace(name: Self.fanCoordinateSpace)
         .opacity(didMeasureSafeArea ? 1 : 0)
     }
 
@@ -203,7 +199,7 @@ struct TicketStampBundleDeckView: View {
 
     @ViewBuilder
     private func fanBody(screen: TicketStampBundleLayout.Screen) -> some View {
-        if reduceMotion, style != .viewer, pinnedSpread == nil, !playsSpreadDemo {
+        if reduceMotion, pinnedSpread == nil, !playsSpreadDemo {
             ZStack {
                 fanLayer(spread: 0, screen: screen)
                     .opacity(1 - renderedSpread)
@@ -218,24 +214,43 @@ struct TicketStampBundleDeckView: View {
     private func fanLayer(spread: CGFloat, screen: TicketStampBundleLayout.Screen) -> some View {
         let count = max(stamps.count, 1)
         let placement = TicketStampBundleLayout.placement(spread: spread, count: count, screen: screen)
+        let rotationOffset = effectiveFanRotationOffset(spread: spread, screen: screen, count: count)
         let focus = shownFocus
         let ticket = placement.ticket
         let scale = ticket.width / TicketStampBundleLayout.baseWidth
+        let visibleAngleMax = TicketStampBundleLayout.openFanVisibleAngleMax(
+            placement: placement,
+            safeRect: screen.safeRect
+        )
+        let clipsToVisibleWindow = spread > 0.95
         return ZStack(alignment: .topLeading) {
             ForEach(Array(stamps.enumerated()), id: \.element.id) { index, stamp in
+                let effectiveAngle = TicketStampBundleLayout.effectiveAngle(
+                    index: index,
+                    count: count,
+                    step: placement.step,
+                    rotationOffsetDegrees: rotationOffset
+                )
+                let isVisible = !clipsToVisibleWindow
+                    || TicketStampBundleLayout.isVisibleInOpenFanWindow(
+                        effectiveAngle: effectiveAngle,
+                        step: placement.step,
+                        visibleAngleMax: visibleAngleMax
+                    )
                 let lift = TicketStampBundleLayout.lift(index: index, focus: focus)
                 let pull = TicketStampBundleLayout.liftOffset(
                     index: index,
                     focus: focus,
                     count: count,
                     placement: placement,
-                    safeRect: screen.safeRect
+                    safeRect: screen.safeRect,
+                    rotationOffsetDegrees: rotationOffset
                 )
                 let angle = TicketStampBundleLayout.angle(
                     index: index,
                     count: count,
                     step: placement.step
-                )
+                ) - rotationOffset
                 let inFront = TicketStampBundleLayout.liftsToFront(
                     index: index,
                     focus: focus,
@@ -244,7 +259,7 @@ struct TicketStampBundleDeckView: View {
                 StampedMarsTicketFace(
                     stamp: stamp,
                     scale: scale,
-                    showsLogLines: style == .viewer && inFront
+                    showsLogLines: style == .historyStrip && inFront
                 )
                 .frame(width: ticket.width, height: ticket.height, alignment: .bottom)
                 .rotationEffect(
@@ -255,16 +270,17 @@ struct TicketStampBundleDeckView: View {
                     )
                 )
                 .offset(x: pull.width, y: pull.height)
+                .scaleEffect(TicketStampBundleLayout.liftFocusScale(for: lift))
                 .shadow(
                     color: .black.opacity(0.10 + 0.14 * lift),
                     radius: 2 + 6 * lift,
                     y: 1 + 3 * lift
                 )
                 .compositingGroup()
+                .opacity(isVisible ? 1 : 0)
+                .allowsHitTesting(isVisible)
                 .accessibilityAddTraits(inFront ? .isSelected : [])
-                .accessibilityAction(named: "詳細") {
-                    onSelect(stamp)
-                }
+                .accessibilityHidden(!isVisible)
                 .zIndex(
                     (inFront ? 1_000 : 0) + TicketStampBundleLayout.stackRank(index: index)
                 )
@@ -286,8 +302,27 @@ struct TicketStampBundleDeckView: View {
         return liftedFocus
     }
 
+    private func effectiveFanRotationOffset(
+        spread: CGFloat,
+        screen: TicketStampBundleLayout.Screen,
+        count: Int
+    ) -> Double {
+        guard spread > 0.001 else { return 0 }
+        if let pinnedFingerS {
+            let open = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
+            let overflow = TicketStampBundleLayout.overflowAngle(
+                count: count,
+                placement: open,
+                safeRect: screen.safeRect
+            )
+            let s = min(1, max(0, pinnedFingerS))
+            return overflow * (1 - Double(s))
+        }
+        return fanRotationOffset * Double(TicketStampBundleLayout.unit(spread))
+    }
+
     private func fanGesture(screen: TicketStampBundleLayout.Screen) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.fanCoordinateSpace))
             .updating($isTouching) { _, state, _ in
                 state = true
             }
@@ -297,7 +332,6 @@ struct TicketStampBundleDeckView: View {
             .onEnded { value in
                 touch.pendingRelease = ReleaseSample(
                     translation: value.translation,
-                    velocity: value.velocity,
                     duration: Date().timeIntervalSince(touch.startedAt)
                 )
                 if !isTouching {
@@ -311,8 +345,6 @@ struct TicketStampBundleDeckView: View {
         screen: TicketStampBundleLayout.Screen
     ) {
         if !touch.active {
-            touch.momentum?.cancel()
-            touch.momentum = nil
             touch.active = true
             touch.startedAt = Date()
             touch.startFocus = focusPosition
@@ -326,28 +358,58 @@ struct TicketStampBundleDeckView: View {
         } else {
             fanSession = TicketStampBundleFanSession.reduce(fanSession, .moved)
         }
-        let dx = value.translation.width
-        let dy = value.translation.height
-        if touch.axis == nil, hypot(dx, dy) >= TicketStampBundleGesture.axisDecisionDistance {
-            touch.axis = abs(dx) >= abs(dy) ? .horizontal : .vertical
-            if touch.axis == .horizontal, style == .viewer {
-                verticalGesturesLocked.wrappedValue = true
+
+        let count = max(stamps.count, 1)
+        let next: CGFloat
+        var rotationOffset: Double = 0
+        switch style {
+        case .historyStrip:
+            let openPlacement = TicketStampBundleLayout.placement(
+                spread: 1,
+                count: count,
+                screen: screen
+            )
+            let overflow = TicketStampBundleLayout.overflowAngle(
+                count: count,
+                placement: openPlacement,
+                safeRect: screen.safeRect
+            )
+            rotationOffset = TicketStampBundleLayout.rotationOffset(
+                overflowAngle: overflow,
+                fingerY: value.location.y,
+                safeRect: screen.safeRect
+            )
+            next = TicketStampBundleLayout.focus(
+                at: value.location,
+                placement: openPlacement,
+                count: count,
+                rotationOffset: rotationOffset
+            )
+        case .shutdown:
+            let dx = value.translation.width
+            let dy = value.translation.height
+            if touch.axis == nil, hypot(dx, dy) >= TicketStampBundleGesture.axisDecisionDistance {
+                touch.axis = abs(dx) >= abs(dy) ? .horizontal : .vertical
             }
-        }
-        guard touch.axis == .horizontal else { return }
-        let next = TicketStampBundleLayout.focus(
-            start: touch.startFocus,
-            translation: dx,
-            travelPerCard: TicketStampBundleLayout.travelPerCard(
-                viewportWidth: screen.width,
+            guard touch.axis == .horizontal else { return }
+            next = TicketStampBundleLayout.focus(
+                start: touch.startFocus,
+                translation: dx,
+                travelPerCard: TicketStampBundleLayout.travelPerCard(
+                    viewportWidth: screen.width,
+                    count: stamps.count
+                ),
                 count: stamps.count
-            ),
-            count: stamps.count
-        )
+            )
+        }
+
         let previous = focusPosition
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
+            if style == .historyStrip {
+                fanRotationOffset = rotationOffset
+            }
             focusPosition = next
             focusIndex = Int(next.rounded())
         }
@@ -371,33 +433,9 @@ struct TicketStampBundleDeckView: View {
         touch.active = false
         let sample = touch.pendingRelease
         touch.pendingRelease = nil
-        verticalGesturesLocked.wrappedValue = false
         let axis = sessionAxis(for: sample)
         fanSession = TicketStampBundleFanSession.reduce(fanSession, .ended(axis))
-        guard let sample else {
-            collapseUnlessViewer(animated: true)
-            return
-        }
-        let kind = TicketStampBundleGesture.classify(
-            dx: Double(sample.translation.width),
-            dy: Double(sample.translation.height),
-            duration: sample.duration
-        )
-        switch style {
-        case .viewer:
-            if kind == .tap {
-                selectShownStamp()
-            } else if kind == .horizontal {
-                beginMomentum(velocity: sample.velocity.width)
-            }
-        case .historyStrip:
-            collapseFan(animated: true)
-            if kind == .tap {
-                onOpenViewer?()
-            }
-        case .shutdown:
-            collapseFan(animated: true)
-        }
+        collapseFan(animated: true)
     }
 
     private func sessionAxis(for sample: ReleaseSample?) -> TicketStampBundleFanSession.Axis {
@@ -416,77 +454,10 @@ struct TicketStampBundleDeckView: View {
         }
     }
 
-    private func selectShownStamp() {
-        guard !stamps.isEmpty else { return }
-        let count = stamps.count
-        if let index = stamps.indices.first(where: {
-            TicketStampBundleLayout.liftsToFront(index: $0, focus: shownFocus, count: count)
-        }) {
-            onSelect(stamps[index])
-            return
-        }
-        let index = min(max(0, Int(shownFocus.rounded())), count - 1)
-        onSelect(stamps[index])
-    }
-
-    private func beginMomentum(velocity: CGFloat) {
-        let travel = TicketStampBundleLayout.travelPerCard(
-            viewportWidth: viewportWidth,
-            count: stamps.count
-        )
-        let target = TicketStampBundleGesture.projectedFocus(
-            focus: Double(focusPosition),
-            velocity: Double(velocity),
-            travelPerCard: Double(travel),
-            count: stamps.count
-        )
-        let from = focusPosition
-        let destination = CGFloat(target)
-        if reduceMotion {
-            focusPosition = destination
-            liftedFocus = destination
-            focusIndex = target
-            pulseCrossings(from: from, to: destination)
-            return
-        }
-        withAnimation(
-            .spring(
-                response: TicketStampBundleGesture.momentumSpringResponse,
-                dampingFraction: TicketStampBundleGesture.momentumSpringDamping
-            )
-        ) {
-            focusPosition = destination
-            liftedFocus = destination
-            focusIndex = target
-        }
-        let marks = TicketStampBundleGesture.crossings(from: Double(from), to: Double(destination))
-        guard !marks.isEmpty else { return }
-        touch.momentum?.cancel()
-        touch.momentum = Task { @MainActor in
-            let gap = max(
-                TicketStampBundleGesture.hapticMinInterval,
-                TicketStampBundleGesture.momentumSpringResponse / Double(marks.count)
-            )
-            for mark in marks {
-                try? await Task.sleep(for: .seconds(gap))
-                guard !Task.isCancelled, !touch.active else { return }
-                pulseBoundaryOrSelection(mark)
-            }
-        }
-    }
-
     private func endSession(_ event: TicketStampBundleFanSession.Event, animated: Bool) {
         touch.active = false
         touch.pendingRelease = nil
-        touch.momentum?.cancel()
-        touch.momentum = nil
-        verticalGesturesLocked.wrappedValue = false
         fanSession = TicketStampBundleFanSession.reduce(fanSession, event)
-        collapseUnlessViewer(animated: animated)
-    }
-
-    private func collapseUnlessViewer(animated: Bool) {
-        guard style != .viewer else { return }
         collapseFan(animated: animated)
     }
 
@@ -505,7 +476,7 @@ struct TicketStampBundleDeckView: View {
     }
 
     private func openFan() {
-        guard style != .viewer, pinnedSpread == nil, !playsSpreadDemo else { return }
+        guard pinnedSpread == nil, !playsSpreadDemo else { return }
         if !touch.didOpenHaptic {
             touch.didOpenHaptic = true
             fanOpenPulse += 1
@@ -524,7 +495,7 @@ struct TicketStampBundleDeckView: View {
     }
 
     private func collapseFan(animated: Bool) {
-        guard style != .viewer, pinnedSpread == nil, !playsSpreadDemo else { return }
+        guard pinnedSpread == nil, !playsSpreadDemo else { return }
         let newest = max(0, stamps.count - 1)
         let alreadyClosed = spread <= 0.001
             && focusIndex == newest
@@ -541,11 +512,13 @@ struct TicketStampBundleDeckView: View {
                 )
             withAnimation(animation) {
                 spread = 0
+                fanRotationOffset = 0
             } completion: {
                 guard !touch.active else { return }
                 snapFocusToNewest(newest)
             }
             if reduceMotion {
+                fanRotationOffset = 0
                 snapFocusToNewest(newest)
             }
         } else {
@@ -553,6 +526,7 @@ struct TicketStampBundleDeckView: View {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 spread = 0
+                fanRotationOffset = 0
                 snapFocusToNewest(newest)
             }
         }
@@ -565,7 +539,7 @@ struct TicketStampBundleDeckView: View {
     }
 
     private func playSpreadDemoIfNeeded() async {
-        guard playsSpreadDemo, style != .viewer, !stamps.isEmpty else { return }
+        guard playsSpreadDemo, !stamps.isEmpty else { return }
         let newest = CGFloat(stamps.count - 1)
         focusPosition = newest
         liftedFocus = newest
@@ -662,12 +636,10 @@ private struct TouchTracking {
     var didOpenHaptic = false
     var didAnimateOpen = false
     var lastHaptic = Date.distantPast
-    var momentum: Task<Void, Never>?
 }
 
 private struct ReleaseSample {
     var translation: CGSize
-    var velocity: CGSize
     var duration: TimeInterval
 }
 

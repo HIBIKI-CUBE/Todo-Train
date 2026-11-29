@@ -103,14 +103,13 @@ final class SessionManager {
     var uiPreviewSuppressMotion: Bool = false
     var uiPreviewShowsServiceShutdown: Bool = false
     var uiPreviewSelectHistoryTab: Bool = false
-    var uiPreviewShowsBundleViewer: Bool = false
-    var uiPreviewBundleViewerDayKey: String?
     var uiPreviewBundleFocusIndex: Int = 0
-    var uiPreviewBundleViewerFlatIndex: Int?
     /// 束の扇をこの spread（0...1）で止める。
     var uiPreviewBundleSpread: Double?
     /// 0 が最古、1 が最新。束の扇をこの位置で止める。
     var uiPreviewBundleFocus: Double?
+    /// 0…1。開いた扇の指の縦位置（0 = 上端、1 = 下端）。
+    var uiPreviewBundleFingerS: Double?
     /// 開いて、最古までなぞって、最新側へなぞって、畳む録画用。
     var uiPreviewBundleFanDemo: Bool = false
     /// 印を押したあとの券面（穴・丸印・角判）を動きなしで出す。

@@ -28,9 +28,9 @@ struct HistoryView: View {
     @State private var didFocusInitialDay = false
     @State private var isSearchPresented = false
     @State private var daysVisible: CGFloat = 1
-    @State private var showBundleViewer = false
     @State private var bundleStripFocusIndex = 0
     @State private var bundleTouching = false
+    @State private var dayHeaderHeight: CGFloat = 0
     @FocusState private var searchFieldFocused: Bool
 
     init(focusDay: Date? = nil) {
@@ -134,22 +134,6 @@ struct HistoryView: View {
         sessionManager.ticketStampBundle(forCalendarDayKey: selectedDayKey)
     }
 
-    private var bundleViewerInitialDayKey: String {
-        #if DEBUG
-        sessionManager.uiPreviewBundleViewerDayKey ?? selectedDayKey
-        #else
-        selectedDayKey
-        #endif
-    }
-
-    private var bundleViewerInitialFlatIndex: Int? {
-        #if DEBUG
-        sessionManager.uiPreviewBundleViewerFlatIndex
-        #else
-        nil
-        #endif
-    }
-
     private var visibleDayKeys: Set<String> {
         Set(
             HistoryCanvasZoom.visibleDays(
@@ -189,6 +173,7 @@ struct HistoryView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .coordinateSpace(name: Self.historyRootCoordinateSpace)
         .background(TrainTheme.platform)
         .navigationTitle("履歴")
         .navigationBarTitleDisplayMode(.inline)
@@ -237,26 +222,8 @@ struct HistoryView: View {
         .errorAlert(isPresented: $showError, message: errorMessage)
         .onAppear {
             focusInitialDayIfNeeded()
-            #if DEBUG
-            if sessionManager.uiPreviewShowsBundleViewer {
-                showBundleViewer = true
-            }
-            #endif
         }
         .sensoryFeedback(.selection, trigger: selectedDayKey)
-        .fullScreenCover(isPresented: $showBundleViewer) {
-            TicketStampBundleViewer(
-                bundles: sessionManager.ticketStampBundles(),
-                initialDayKey: bundleViewerInitialDayKey,
-                initialFlatIndex: bundleViewerInitialFlatIndex,
-                pinnedFocusUnit: previewPinnedFocusUnit,
-                pinnedSpread: previewPinnedSpread,
-                onSelectStamp: { stamp in
-                    showBundleViewer = false
-                    selectedRideID = stamp.sessionID
-                }
-            )
-        }
         .overlay {
             historyBundleOverlay
         }
@@ -269,11 +236,12 @@ struct HistoryView: View {
                 stamps: bundle.stamps,
                 focusIndex: $bundleStripFocusIndex,
                 style: .historyStrip,
-                onOpenViewer: { showBundleViewer = true },
                 bundleTouching: $bundleTouching,
                 pinnedSpread: previewPinnedSpread,
                 pinnedFocusUnit: previewPinnedFocusUnit,
+                pinnedFingerS: previewPinnedFingerS,
                 playsSpreadDemo: previewPlaysSpreadDemo,
+                topObstacle: dayHeaderHeight,
                 bottomObstacle: 0
             )
             .id(bundle.calendarDayKey)
@@ -385,6 +353,14 @@ struct HistoryView: View {
                     bundleTouching: bundleTouching
                 )
                 .safeAreaPadding(.bottom)
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named(Self.historyRootCoordinateSpace)).minY
+                    + (rideDensity.showsColumnHeader ? rideDensity.columnHeaderHeight : 0)
+            } action: { minY in
+                let clamped = max(0, minY)
+                guard abs(clamped - dayHeaderHeight) > 0.5 else { return }
+                dayHeaderHeight = clamped
             }
             .padding(.horizontal, rideDensity == .day ? TrainTheme.Space.md : TrainTheme.Space.xs)
         }
@@ -585,6 +561,17 @@ struct HistoryView: View {
         #endif
         return nil
     }
+
+    private var previewPinnedFingerS: CGFloat? {
+        #if DEBUG
+        if let value = sessionManager.uiPreviewBundleFingerS {
+            return CGFloat(value)
+        }
+        #endif
+        return nil
+    }
+
+    private static let historyRootCoordinateSpace = "historyRoot"
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
