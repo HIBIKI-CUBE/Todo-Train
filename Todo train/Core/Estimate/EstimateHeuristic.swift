@@ -9,20 +9,99 @@ import TodoTrainSync
 enum EstimateHeuristic {
     static let presets = EstimateChips.ticketPresets
     static let minimumSampleCount = 3
+    nonisolated static let minimumEffectiveSamples = 3.0
     static let defaultHighlightMinutes = 30
     /// Below this, an arrival is 開始忘れ→すぐ到着, not a ride to learn from.
     /// Genuine 早着 that already rode for a while stays in the sample.
-    static let immediateArrivalLimitSeconds: TimeInterval = 60
+    nonisolated static let immediateArrivalLimitSeconds: TimeInterval = 60
 
-    /// Median of sample durations in seconds. Returns nil if empty.
-    static func medianSeconds(_ samples: [TimeInterval]) -> TimeInterval? {
-        guard !samples.isEmpty else { return nil }
-        let sorted = samples.sorted()
-        let mid = sorted.count / 2
-        if sorted.count % 2 == 0 {
-            return (sorted[mid - 1] + sorted[mid]) / 2
+    nonisolated struct WeightedSample: Equatable, Sendable {
+        var ride: RideSimilarity.Ride
+        var weight: Double
+    }
+
+    nonisolated struct WeightedEstimate: Equatable, Sendable {
+        var seconds: TimeInterval
+        var nEff: Double
+        var contributorCount: Int
+        var contributors: [WeightedSample]
+    }
+
+    /// 正の重みを持つ乗車だけを取り出し、所要時間昇順・発車新しい順・id 昇順で並べる。
+    nonisolated static func weightedSamples(
+        scored: [RideSimilarity.ScoredRide],
+        at queryAt: Date
+    ) -> [WeightedSample] {
+        var samples: [WeightedSample] = []
+        samples.reserveCapacity(scored.count)
+        for item in scored {
+            let weight = RideSimilarity.weight(of: item, at: queryAt)
+            guard weight > 0 else { continue }
+            samples.append(WeightedSample(ride: item.ride, weight: weight))
         }
-        return sorted[mid]
+        return sortedWeightedSamples(samples)
+    }
+
+    /// 下側重み付き中央値と Kish n_eff。総重み 0 または n_eff < 3 は nil。
+    nonisolated static func weightedEstimate(
+        scored: [RideSimilarity.ScoredRide],
+        at queryAt: Date
+    ) -> WeightedEstimate? {
+        weightedEstimate(from: weightedSamples(scored: scored, at: queryAt))
+    }
+
+    /// すでに重み付けされた乗車だけを受け取る共有経路。無重みの秒列は受け取らない。
+    nonisolated static func weightedEstimate(
+        from weightedSamples: [WeightedSample]
+    ) -> WeightedEstimate? {
+        let positive = sortedWeightedSamples(
+            weightedSamples.filter { $0.weight > 0 && $0.weight.isFinite }
+        )
+        guard !positive.isEmpty,
+              let maxWeight = positive.map(\.weight).max(),
+              maxWeight > 0 else {
+            return nil
+        }
+        var totalWeight = 0.0
+        var totalWeightSquared = 0.0
+        for sample in positive {
+            let normalized = sample.weight / maxWeight
+            totalWeight += normalized
+            totalWeightSquared += normalized * normalized
+        }
+        guard totalWeight > 0, totalWeightSquared > 0 else { return nil }
+        let nEff = (totalWeight * totalWeight) / totalWeightSquared
+        guard nEff >= minimumEffectiveSamples else { return nil }
+
+        var cumulative = 0.0
+        var medianSeconds = positive[positive.count - 1].ride.activeSeconds
+        for sample in positive {
+            cumulative += sample.weight / maxWeight
+            if 2 * cumulative >= totalWeight {
+                medianSeconds = sample.ride.activeSeconds
+                break
+            }
+        }
+        return WeightedEstimate(
+            seconds: medianSeconds,
+            nEff: nEff,
+            contributorCount: positive.count,
+            contributors: positive
+        )
+    }
+
+    nonisolated private static func sortedWeightedSamples(
+        _ samples: [WeightedSample]
+    ) -> [WeightedSample] {
+        samples.sorted { lhs, rhs in
+            if lhs.ride.activeSeconds != rhs.ride.activeSeconds {
+                return lhs.ride.activeSeconds < rhs.ride.activeSeconds
+            }
+            if lhs.ride.startedAt != rhs.ride.startedAt {
+                return lhs.ride.startedAt > rhs.ride.startedAt
+            }
+            return lhs.ride.id.uuidString < rhs.ride.id.uuidString
+        }
     }
 
     /// Nearest preset minutes in `presets` (ties prefer the lower preset).
@@ -36,16 +115,13 @@ enum EstimateHeuristic {
         }) ?? defaultHighlightMinutes
     }
 
-    /// Suggestion for UI: snapped preset minutes + sample count. Nil if below minimum samples.
-    static func suggestion(from samples: [TimeInterval]) -> (minutes: Int, sampleCount: Int)? {
-        guard samples.count >= minimumSampleCount,
-              let median = medianSeconds(samples) else {
-            return nil
-        }
-        return (snapToPresetMinutes(median), samples.count)
+    /// Suggestion for UI from the shared weighted estimate: snapped preset minutes + w>0 count.
+    static func suggestion(from estimate: WeightedEstimate?) -> (minutes: Int, sampleCount: Int)? {
+        guard let estimate else { return nil }
+        return (snapToPresetMinutes(estimate.seconds), estimate.contributorCount)
     }
 
-    /// Past arrivals chosen by `RideSimilarity`, then snapped. Nil below the sample floor.
+    /// Past arrivals scored by `RideSimilarity`, then weighted median snapped to presets.
     @MainActor
     static func suggestion(
         title: String,
@@ -55,22 +131,22 @@ enum EstimateHeuristic {
         now: Date = .now,
         calendar: Calendar = .current
     ) -> (minutes: Int, sampleCount: Int)? {
-        let chosen = RideSimilarity.select(
+        let selection = RideSimilarity.select(
             title: title,
             tagIDs: tagIDs,
             ticket: ticket,
             sessions: sessions,
             now: now,
             calendar: calendar
-        ).chosen
-        return suggestion(from: chosen.map(\.ride.activeSeconds))
+        )
+        return suggestion(from: weightedEstimate(scored: selection.scored, at: now))
     }
 
     static func caption(minutes: Int, sampleCount: Int) -> String {
         "過去の中央値 約\(minutes)分（\(sampleCount)件）"
     }
 
-    struct ArrivedRide: Equatable, Sendable {
+    nonisolated struct ArrivedRide: Equatable, Sendable {
         var id: UUID
         var ticketID: UUID?
         var title: String

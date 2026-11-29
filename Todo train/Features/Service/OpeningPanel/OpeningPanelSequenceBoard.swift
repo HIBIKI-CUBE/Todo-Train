@@ -139,9 +139,7 @@ struct OpeningPanelSequencePicture: Equatable {
 
     private static func pairText(_ stat: OpeningPanelSequenceStat?) -> String {
         guard let stat else { return "" }
-        let median = stat.similarCount >= EstimateHeuristic.minimumSampleCount
-            ? "\(stat.similarMedianMinutes)"
-            : "--"
+        let median = stat.similarMedianMinutes.map { "\(max($0, 0))" } ?? "--"
         return "\(stat.estimateMinutes)/\(median)"
     }
 

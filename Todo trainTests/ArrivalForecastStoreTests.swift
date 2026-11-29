@@ -70,34 +70,37 @@ struct ArrivalForecastStoreTests {
     @Test func refresh_reusesCacheAcrossNewArrivals() async throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let ticket = Ticket(title: "レビュー", estimatedSeconds: 30 * 60)
         context.insert(ticket)
         let sessions = [
-            arrived(context, ticket: ticket, active: 32 * 60),
-            arrived(context, ticket: ticket, active: 34 * 60),
-            arrived(context, ticket: ticket, active: 36 * 60),
+            arrived(context, ticket: ticket, active: 32 * 60, startedAt: now),
+            arrived(context, ticket: ticket, active: 34 * 60, startedAt: now),
+            arrived(context, ticket: ticket, active: 36 * 60, startedAt: now),
         ]
         let stub = StubArrivalForecastEngine()
         let store = ArrivalForecastStore()
         store.engine = stub
 
-        let first = await store.refresh(ticket: ticket, sessions: sessions)
+        let first = await store.refresh(ticket: ticket, sessions: sessions, now: now)
         #expect(first == 40)
         #expect(stub.calls == 1)
         #expect(stub.prepareCalls == 1)
-        #expect(store.lookup(ticket: ticket, sessions: sessions) == .hit(40))
+        #expect(store.lookup(ticket: ticket, sessions: sessions, now: now) == .hit(40))
 
-        let second = await store.refresh(ticket: ticket, sessions: sessions)
+        let second = await store.refresh(ticket: ticket, sessions: sessions, now: now)
         #expect(second == 40)
         #expect(stub.calls == 1)
         #expect(stub.prepareCalls == 1)
 
-        let extra = arrived(context, ticket: ticket, active: 50 * 60)
-        let withExtra = sessions + [extra]
-        let third = await store.refresh(ticket: ticket, sessions: withExtra)
+        let withExtra = sessions + [
+            arrived(context, ticket: ticket, active: 35 * 60, startedAt: now),
+            arrived(context, ticket: ticket, active: 50 * 60, startedAt: now),
+        ]
+        let third = await store.refresh(ticket: ticket, sessions: withExtra, now: now)
         #expect(third == 41)
         #expect(stub.calls == 1)
-        #expect(store.lookup(ticket: ticket, sessions: withExtra) == .hit(41))
+        #expect(store.lookup(ticket: ticket, sessions: withExtra, now: now) == .hit(41))
     }
 
     @Test func refresh_rerunsWhenHourBandChanges() async throws {
@@ -165,28 +168,31 @@ struct ArrivalForecastStoreTests {
     @Test func warm_coversEveryOpenTicket() async throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let tickets = (0..<4).map { index in
             let ticket = Ticket(title: "T\(index)", estimatedSeconds: 30 * 60)
             context.insert(ticket)
             return ticket
         }
-        let sessions = [
-            arrived(context, ticket: tickets[0], active: 32 * 60),
-            arrived(context, ticket: tickets[0], active: 34 * 60),
-            arrived(context, ticket: tickets[0], active: 36 * 60),
-        ]
+        let sessions = tickets.flatMap { ticket in
+            [
+                arrived(context, ticket: ticket, active: 32 * 60, startedAt: now),
+                arrived(context, ticket: ticket, active: 34 * 60, startedAt: now),
+                arrived(context, ticket: ticket, active: 36 * 60, startedAt: now),
+            ]
+        }
         let stub = StubArrivalForecastEngine()
         let store = ArrivalForecastStore()
         store.engine = stub
-        store.warm(tickets: tickets, sessions: sessions)
+        store.warm(tickets: tickets, sessions: sessions, now: now)
         for ticket in tickets {
-            _ = await store.refresh(ticket: ticket, sessions: sessions)
+            _ = await store.refresh(ticket: ticket, sessions: sessions, now: now)
         }
         #expect(stub.calls == 4)
 
-        store.warm(tickets: tickets, sessions: sessions)
+        store.warm(tickets: tickets, sessions: sessions, now: now)
         for ticket in tickets {
-            _ = await store.refresh(ticket: ticket, sessions: sessions)
+            _ = await store.refresh(ticket: ticket, sessions: sessions, now: now)
         }
         #expect(stub.calls == 4)
     }
@@ -194,26 +200,29 @@ struct ArrivalForecastStoreTests {
     @Test func userRefresh_jumpsAheadOfWarmQueue() async throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let tickets = ["A", "B", "C", "D"].map { title in
             let ticket = Ticket(title: title, estimatedSeconds: 30 * 60)
             context.insert(ticket)
             return ticket
         }
-        let sessions = [
-            arrived(context, ticket: tickets[0], active: 32 * 60),
-            arrived(context, ticket: tickets[0], active: 34 * 60),
-            arrived(context, ticket: tickets[0], active: 36 * 60),
-        ]
+        let sessions = tickets.flatMap { ticket in
+            [
+                arrived(context, ticket: ticket, active: 32 * 60, startedAt: now),
+                arrived(context, ticket: ticket, active: 34 * 60, startedAt: now),
+                arrived(context, ticket: ticket, active: 36 * 60, startedAt: now),
+            ]
+        }
         let stub = HoldingForecastEngine()
         let store = ArrivalForecastStore()
         store.engine = stub
 
-        let first = Task { await store.refresh(ticket: tickets[0], sessions: sessions, priority: .user) }
+        let first = Task { await store.refresh(ticket: tickets[0], sessions: sessions, now: now, priority: .user) }
         await stub.waitUntilStarted(1)
-        let warmB = Task { await store.refresh(ticket: tickets[1], sessions: sessions, priority: .warm) }
-        let warmC = Task { await store.refresh(ticket: tickets[2], sessions: sessions, priority: .warm) }
+        let warmB = Task { await store.refresh(ticket: tickets[1], sessions: sessions, now: now, priority: .warm) }
+        let warmC = Task { await store.refresh(ticket: tickets[2], sessions: sessions, now: now, priority: .warm) }
         for _ in 0..<30 { await Task.yield() }
-        let lifted = Task { await store.refresh(ticket: tickets[3], sessions: sessions, priority: .user) }
+        let lifted = Task { await store.refresh(ticket: tickets[3], sessions: sessions, now: now, priority: .user) }
         for _ in 0..<30 { await Task.yield() }
         stub.release()
         _ = await first.value

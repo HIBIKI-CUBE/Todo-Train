@@ -18,7 +18,7 @@ struct OpeningPanelSequenceStat: Equatable, Sendable, Identifiable {
     var id: UUID
     var estimateMinutes: Int
     var similarCount: Int
-    var similarMedianMinutes: Int
+    var similarMedianMinutes: Int?
     var similarSpreadMinutes: Double
     var daysBelowLine: Int
     var dueDate: Date?
@@ -50,27 +50,40 @@ enum OpeningPanelSequenceMath {
     static let z90 = 1.2816
 
     static func meanMinutes(_ stat: OpeningPanelSequenceStat) -> Double {
-        if stat.similarCount >= EstimateHeuristic.minimumSampleCount {
-            return Double(stat.similarMedianMinutes)
+        if let median = stat.similarMedianMinutes {
+            return Double(median)
         }
         return Double(stat.estimateMinutes)
     }
 
-    /// 似た乗車が 3 件以上ならその標準偏差（分）。なければ見積もりの 30%。
+    /// 共有関数の予測があるときは重み付き標準偏差（分）。なければ見積もりの 30%。
     static func sigmaMinutes(_ stat: OpeningPanelSequenceStat) -> Double {
-        if stat.similarCount >= EstimateHeuristic.minimumSampleCount {
+        if stat.similarMedianMinutes != nil {
             return max(0, stat.similarSpreadMinutes)
         }
         return 0.3 * Double(stat.estimateMinutes)
     }
 
-    /// 標本の標準偏差（分）。母分散で割る。3 件未満は 0。
-    static func spreadMinutes(_ samples: [TimeInterval]) -> Double {
-        guard samples.count >= EstimateHeuristic.minimumSampleCount else { return 0 }
-        let minutes = samples.map { $0 / 60 }
-        let mean = minutes.reduce(0, +) / Double(minutes.count)
-        let variance = minutes.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(minutes.count)
-        return variance.squareRoot()
+    /// 重み付き標本の標準偏差（分）。重み付き母分散で割る。共有関数が nil なら 0。
+    static func spreadMinutes(from estimate: EstimateHeuristic.WeightedEstimate?) -> Double {
+        guard let estimate else { return 0 }
+        let contributors = estimate.contributors
+        guard !contributors.isEmpty else { return 0 }
+        var totalWeight = 0.0
+        var weightedSum = 0.0
+        for sample in contributors {
+            let minutes = sample.ride.activeSeconds / 60
+            totalWeight += sample.weight
+            weightedSum += sample.weight * minutes
+        }
+        guard totalWeight > 0 else { return 0 }
+        let mean = weightedSum / totalWeight
+        var weightedSquareSum = 0.0
+        for sample in contributors {
+            let delta = (sample.ride.activeSeconds / 60) - mean
+            weightedSquareSum += sample.weight * delta * delta
+        }
+        return (weightedSquareSum / totalWeight).squareRoot()
     }
 
     /// μ + 1.28σ が空き時間以下であり続ける、最後の位置。
@@ -555,15 +568,16 @@ extension OpeningPanelSequenceStat {
             now: now,
             calendar: calendar
         )
-        let samples = selection.chosen.map(\.ride.activeSeconds)
-        let predicted = BoardingForecast.predictedDuration(from: samples)
-        let estimate = max(ticket.estimatedSeconds / 60, 1)
+        let weighted = EstimateHeuristic.weightedSamples(scored: selection.scored, at: now)
+        let estimate = EstimateHeuristic.weightedEstimate(from: weighted)
+        let predicted = BoardingForecast.predictedDuration(from: estimate)
+        let estimateMinutes = max(ticket.estimatedSeconds / 60, 1)
         return OpeningPanelSequenceStat(
             id: ticket.id,
-            estimateMinutes: estimate,
-            similarCount: samples.count,
-            similarMedianMinutes: predicted?.minutes ?? 0,
-            similarSpreadMinutes: OpeningPanelSequenceMath.spreadMinutes(samples),
+            estimateMinutes: estimateMinutes,
+            similarCount: estimate?.contributorCount ?? weighted.count,
+            similarMedianMinutes: predicted?.minutes,
+            similarSpreadMinutes: OpeningPanelSequenceMath.spreadMinutes(from: estimate),
             daysBelowLine: daysBelow,
             dueDate: ticket.dueDate
         )

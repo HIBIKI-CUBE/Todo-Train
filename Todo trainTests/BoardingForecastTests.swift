@@ -39,28 +39,27 @@ struct BoardingForecastTests {
     @Test func prediction_requiresMinimumSamplesAndDoesNotSnap() throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let ticket = Ticket(title: "T", estimatedSeconds: 20 * 60)
         context.insert(ticket)
 
         let two = [
-            arrived(context, ticket: ticket, active: 22 * 60),
-            arrived(context, ticket: ticket, active: 24 * 60),
+            arrived(context, ticket: ticket, active: 22 * 60, at: now),
+            arrived(context, ticket: ticket, active: 24 * 60, at: now),
         ]
         let short = BoardingForecast.make(
-            now: .now,
-            estimatedSeconds: ticket.estimatedSeconds,
-            sessions: two,
-            matchingAnyTagIDs: nil
+            now: now,
+            ticket: ticket,
+            sessions: two
         )
         #expect(short.hasPrediction == false)
         #expect(short.sampleCount == 2)
 
-        let three = two + [arrived(context, ticket: ticket, active: 23 * 60)]
+        let three = two + [arrived(context, ticket: ticket, active: 23 * 60, at: now)]
         let snapshot = BoardingForecast.make(
-            now: .now,
-            estimatedSeconds: ticket.estimatedSeconds,
-            sessions: three,
-            matchingAnyTagIDs: nil
+            now: now,
+            ticket: ticket,
+            sessions: three
         )
         #expect(snapshot.hasPrediction)
         #expect(snapshot.predictedMinutes == 23)
@@ -71,42 +70,41 @@ struct BoardingForecastTests {
     @Test func prediction_dropsRidesWithLongUserPauseInput() throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let ticket = Ticket(title: "T", estimatedSeconds: 20 * 60)
         context.insert(ticket)
         let kept = [
-            arrived(context, ticket: ticket, active: 20 * 60),
-            arrived(context, ticket: ticket, active: 22 * 60),
-            arrived(context, ticket: ticket, active: 24 * 60),
+            arrived(context, ticket: ticket, active: 20 * 60, at: now),
+            arrived(context, ticket: ticket, active: 22 * 60, at: now),
+            arrived(context, ticket: ticket, active: 24 * 60, at: now),
         ]
-        let pulled = arrived(context, ticket: ticket, active: 10 * 60)
-        let pause = SessionPause(startedAt: .now, endedAt: .now, session: pulled)
+        let pulled = arrived(context, ticket: ticket, active: 10 * 60, at: now)
+        let pause = SessionPause(startedAt: now, endedAt: now, session: pulled)
         pause.heldByRaw = "user"
         pause.macSampledSeconds = 400
         pause.macActiveSeconds = 400
         context.insert(pause)
         pulled.timetableHeld = false
-        let timetable = arrived(context, ticket: ticket, active: 10 * 60)
-        let held = SessionPause(startedAt: .now, endedAt: .now, session: timetable)
+        let timetable = arrived(context, ticket: ticket, active: 10 * 60, at: now)
+        let held = SessionPause(startedAt: now, endedAt: now, session: timetable)
         held.heldByRaw = "timetable"
         held.macSampledSeconds = 9_000
         held.macActiveSeconds = 9_000
         context.insert(held)
 
         let included = BoardingForecast.make(
-            now: .now,
-            estimatedSeconds: ticket.estimatedSeconds,
-            sessions: kept + [pulled],
-            matchingAnyTagIDs: nil
+            now: now,
+            ticket: ticket,
+            sessions: kept + [pulled]
         )
         #expect(included.predictedMinutes == 22)
         #expect(included.sampleCount == 3)
         #expect(pulled.accumulatedActiveSeconds == 10 * 60)
 
         let stillShort = BoardingForecast.make(
-            now: .now,
-            estimatedSeconds: ticket.estimatedSeconds,
-            sessions: kept + [timetable],
-            matchingAnyTagIDs: nil
+            now: now,
+            ticket: ticket,
+            sessions: kept + [timetable]
         )
         #expect(stillShort.sampleCount == 4)
     }
@@ -114,28 +112,29 @@ struct BoardingForecastTests {
     @Test func prediction_ignoresNonArrivals() throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let ticket = Ticket(title: "T", estimatedSeconds: 15 * 60)
         context.insert(ticket)
 
         let sessions = [
-            arrived(context, ticket: ticket, active: 18 * 60),
-            arrived(context, ticket: ticket, active: 20 * 60),
-            arrived(context, ticket: ticket, active: 22 * 60),
+            arrived(context, ticket: ticket, active: 18 * 60, at: now),
+            arrived(context, ticket: ticket, active: 20 * 60, at: now),
+            arrived(context, ticket: ticket, active: 22 * 60, at: now),
             abandoned(context, ticket: ticket, active: 60 * 60),
         ]
         let snapshot = BoardingForecast.make(
-            now: .now,
-            estimatedSeconds: ticket.estimatedSeconds,
-            sessions: sessions,
-            matchingAnyTagIDs: nil
+            now: now,
+            ticket: ticket,
+            sessions: sessions
         )
         #expect(snapshot.predictedMinutes == 20)
         #expect(snapshot.sampleCount == 3)
     }
 
-    @Test func prediction_filtersByTicketTags() throws {
+    @Test func prediction_filtersByTicketTagsAndTagOverload() throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let work = Tag(name: "仕事", sortOrder: 0)
         let home = Tag(name: "家", sortOrder: 1)
         let workTicket = Ticket(title: "仕事", estimatedSeconds: 20 * 60)
@@ -149,25 +148,35 @@ struct BoardingForecastTests {
         try context.save()
 
         let sessions = [
-            arrived(context, ticket: workTicket, active: 30 * 60),
-            arrived(context, ticket: workTicket, active: 32 * 60),
-            arrived(context, ticket: workTicket, active: 34 * 60),
-            arrived(context, ticket: homeTicket, active: 8 * 60),
-            arrived(context, ticket: homeTicket, active: 9 * 60),
-            arrived(context, ticket: homeTicket, active: 10 * 60),
+            arrived(context, ticket: workTicket, active: 30 * 60, at: now),
+            arrived(context, ticket: workTicket, active: 32 * 60, at: now),
+            arrived(context, ticket: workTicket, active: 34 * 60, at: now),
+            arrived(context, ticket: homeTicket, active: 8 * 60, at: now),
+            arrived(context, ticket: homeTicket, active: 9 * 60, at: now),
+            arrived(context, ticket: homeTicket, active: 10 * 60, at: now),
         ]
         let snapshot = BoardingForecast.make(
-            now: .now,
+            now: now,
             ticket: workTicket,
             sessions: sessions
         )
         #expect(snapshot.predictedMinutes == 32)
         #expect(snapshot.sampleCount == 3)
+
+        let byTag = BoardingForecast.make(
+            now: now,
+            estimatedSeconds: 20 * 60,
+            sessions: sessions,
+            matchingAnyTagIDs: [work.id]
+        )
+        #expect(byTag.predictedMinutes == 32)
+        #expect(byTag.sampleCount == 3)
     }
 
-    @Test func untagged_usesAllArrivals() throws {
+    @Test func untagged_doesNotFallBackToUnrelatedTickets() throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let tagged = Tag(name: "仕事", sortOrder: 0)
         let taggedTicket = Ticket(title: "仕事", estimatedSeconds: 20 * 60)
         let plain = Ticket(title: "無題", estimatedSeconds: 30 * 60)
@@ -178,14 +187,14 @@ struct BoardingForecastTests {
         try context.save()
 
         let sessions = [
-            arrived(context, ticket: taggedTicket, active: 10 * 60),
-            arrived(context, ticket: taggedTicket, active: 12 * 60),
-            arrived(context, ticket: taggedTicket, active: 14 * 60),
+            arrived(context, ticket: taggedTicket, active: 10 * 60, at: now),
+            arrived(context, ticket: taggedTicket, active: 12 * 60, at: now),
+            arrived(context, ticket: taggedTicket, active: 14 * 60, at: now),
         ]
         #expect(BoardingForecast.tagFilter(for: plain) == nil)
-        let snapshot = BoardingForecast.make(now: .now, ticket: plain, sessions: sessions)
-        #expect(snapshot.predictedMinutes == 12)
-        #expect(snapshot.sampleCount == 3)
+        let snapshot = BoardingForecast.make(now: now, ticket: plain, sessions: sessions)
+        #expect(snapshot.hasPrediction == false)
+        #expect(snapshot.sampleCount == 0)
     }
 
     @Test func prediction_keepsTitleMatchesFromOtherHourBands() throws {
@@ -230,8 +239,23 @@ struct BoardingForecastTests {
 
     @Test func scaleMinutes_clampsPredictionAboveSixty() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let samples: [TimeInterval] = [70 * 60, 80 * 60, 90 * 60]
-        let predicted = BoardingForecast.predictedDuration(from: samples)
+        let samples = [70 * 60, 80 * 60, 90 * 60].map { seconds in
+            EstimateHeuristic.WeightedSample(
+                ride: RideSimilarity.Ride(
+                    id: UUID(),
+                    ticketID: UUID(),
+                    title: "T",
+                    tagIDs: [],
+                    lineageGroupID: nil,
+                    startedAt: now,
+                    activeSeconds: TimeInterval(seconds)
+                ),
+                weight: 1.0
+            )
+        }
+        let predicted = BoardingForecast.predictedDuration(
+            from: EstimateHeuristic.weightedEstimate(from: samples)
+        )
         #expect(predicted?.minutes == 80)
         let snapshot = BoardingForecast.make(
             now: now,
@@ -255,31 +279,73 @@ struct BoardingForecastTests {
     @Test func prediction_ignoresImmediateArrivalButKeepsEarlyFinish() throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let ticket = Ticket(title: "T", estimatedSeconds: 30 * 60)
         context.insert(ticket)
 
         let sessions = [
-            arrived(context, ticket: ticket, active: 5),
-            arrived(context, ticket: ticket, active: 12),
-            arrived(context, ticket: ticket, active: 20),
-            arrived(context, ticket: ticket, active: 8 * 60),
-            arrived(context, ticket: ticket, active: 9 * 60),
-            arrived(context, ticket: ticket, active: 10 * 60),
+            arrived(context, ticket: ticket, active: 5, at: now),
+            arrived(context, ticket: ticket, active: 12, at: now),
+            arrived(context, ticket: ticket, active: 20, at: now),
+            arrived(context, ticket: ticket, active: 8 * 60, at: now),
+            arrived(context, ticket: ticket, active: 9 * 60, at: now),
+            arrived(context, ticket: ticket, active: 10 * 60, at: now),
         ]
         let snapshot = BoardingForecast.make(
-            now: .now,
-            estimatedSeconds: ticket.estimatedSeconds,
-            sessions: sessions,
-            matchingAnyTagIDs: nil
+            now: now,
+            ticket: ticket,
+            sessions: sessions
         )
         #expect(snapshot.hasPrediction)
         #expect(snapshot.predictedMinutes == 9)
         #expect(snapshot.sampleCount == 3)
     }
 
-    @Test func evenMedian_roundsToNearestMinute() {
-        let predicted = BoardingForecast.predictedDuration(from: [10 * 60, 12 * 60, 13 * 60, 15 * 60])
+    @Test func weightedMedian_roundsHalfMinutesToNearestMinute() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let samples: [TimeInterval] = [10 * 60, 12.5 * 60, 13 * 60, 15 * 60]
+        let weighted = samples.map { seconds in
+            EstimateHeuristic.WeightedSample(
+                ride: RideSimilarity.Ride(
+                    id: UUID(),
+                    ticketID: UUID(),
+                    title: "T",
+                    tagIDs: [],
+                    lineageGroupID: nil,
+                    startedAt: now,
+                    activeSeconds: seconds
+                ),
+                weight: 1.0
+            )
+        }
+        let predicted = BoardingForecast.predictedDuration(
+            from: EstimateHeuristic.weightedEstimate(from: weighted)
+        )
         #expect(predicted?.minutes == 13)
+    }
+
+    @Test func forecastContext_excludesUnrelatedZeroWeightRides() throws {
+        let container = try AppModelContainer.make(inMemory: true)
+        let context = ModelContext(container)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let ticket = Ticket(title: "週報", estimatedSeconds: 20 * 60)
+        let unrelated = Ticket(title: "買い物", estimatedSeconds: 40 * 60)
+        context.insert(ticket)
+        context.insert(unrelated)
+
+        let sessions = [
+            arrived(context, ticket: ticket, active: 18 * 60, at: now),
+            arrived(context, ticket: ticket, active: 20 * 60, at: now),
+            arrived(context, ticket: ticket, active: 22 * 60, at: now),
+            arrived(context, ticket: unrelated, active: 50 * 60, at: now),
+            arrived(context, ticket: unrelated, active: 55 * 60, at: now),
+        ]
+        let forecastContext = try #require(
+            BoardingForecast.forecastContext(ticket: ticket, sessions: sessions, now: now)
+        )
+        #expect(forecastContext.medianMinutes == 20)
+        #expect(forecastContext.sampleCount == 3)
+        #expect(forecastContext.recent.allSatisfy { $0.title == "週報" })
     }
 
     @Test func withPredictedMinutes_replacesClock() {
