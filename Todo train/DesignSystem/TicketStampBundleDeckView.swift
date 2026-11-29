@@ -53,7 +53,7 @@ struct TicketStampBundleDeckView: View {
     @State private var selectionPulse = 0
     @State private var boundaryPulse = 0
     @State private var fanOpenPulse = 0
-    @State private var fanScrollOffset: CGFloat = 0
+    @State private var fanRotationOffset: Double = 0
     @State private var touch = TouchTracking()
     /// `ignoresSafeArea` の GeometryReader は下端を 0 にする。UIKit の値を使う。
     @State private var safeInsets = EdgeInsets()
@@ -213,9 +213,8 @@ struct TicketStampBundleDeckView: View {
 
     private func fanLayer(spread: CGFloat, screen: TicketStampBundleLayout.Screen) -> some View {
         let count = max(stamps.count, 1)
-        let basePlacement = TicketStampBundleLayout.placement(spread: spread, count: count, screen: screen)
-        let scroll = effectiveFanScrollOffset(spread: spread, screen: screen, count: count)
-        let placement = TicketStampBundleLayout.placement(basePlacement, scrollOffsetY: scroll)
+        let placement = TicketStampBundleLayout.placement(spread: spread, count: count, screen: screen)
+        let rotationOffset = effectiveFanRotationOffset(spread: spread, screen: screen, count: count)
         let focus = shownFocus
         let ticket = placement.ticket
         let scale = ticket.width / TicketStampBundleLayout.baseWidth
@@ -227,13 +226,14 @@ struct TicketStampBundleDeckView: View {
                     focus: focus,
                     count: count,
                     placement: placement,
-                    safeRect: screen.safeRect
+                    safeRect: screen.safeRect,
+                    rotationOffsetDegrees: rotationOffset
                 )
                 let angle = TicketStampBundleLayout.angle(
                     index: index,
                     count: count,
                     step: placement.step
-                )
+                ) - rotationOffset
                 let inFront = TicketStampBundleLayout.liftsToFront(
                     index: index,
                     focus: focus,
@@ -281,23 +281,23 @@ struct TicketStampBundleDeckView: View {
         return liftedFocus
     }
 
-    private func effectiveFanScrollOffset(
+    private func effectiveFanRotationOffset(
         spread: CGFloat,
         screen: TicketStampBundleLayout.Screen,
         count: Int
-    ) -> CGFloat {
+    ) -> Double {
         guard spread > 0.001 else { return 0 }
         if let pinnedFingerS {
             let open = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
-            let overflow = TicketStampBundleLayout.openOverflow(
+            let overflow = TicketStampBundleLayout.overflowAngle(
                 count: count,
                 placement: open,
                 safeRect: screen.safeRect
             )
             let s = min(1, max(0, pinnedFingerS))
-            return overflow * (1 - s)
+            return overflow * (1 - Double(s))
         }
-        return fanScrollOffset * TicketStampBundleLayout.unit(spread)
+        return fanRotationOffset * Double(TicketStampBundleLayout.unit(spread))
     }
 
     private func fanGesture(screen: TicketStampBundleLayout.Screen) -> some Gesture {
@@ -340,7 +340,7 @@ struct TicketStampBundleDeckView: View {
 
         let count = max(stamps.count, 1)
         let next: CGFloat
-        var scrollOffset: CGFloat = 0
+        var rotationOffset: Double = 0
         switch style {
         case .historyStrip:
             let openPlacement = TicketStampBundleLayout.placement(
@@ -348,24 +348,21 @@ struct TicketStampBundleDeckView: View {
                 count: count,
                 screen: screen
             )
-            let overflow = TicketStampBundleLayout.openOverflow(
+            let overflow = TicketStampBundleLayout.overflowAngle(
                 count: count,
                 placement: openPlacement,
                 safeRect: screen.safeRect
             )
-            scrollOffset = TicketStampBundleLayout.fanScrollOffset(
-                overflow: overflow,
+            rotationOffset = TicketStampBundleLayout.rotationOffset(
+                overflowAngle: overflow,
                 fingerY: value.location.y,
                 safeRect: screen.safeRect
             )
-            let focusPoint = CGPoint(
-                x: value.location.x,
-                y: value.location.y - scrollOffset
-            )
             next = TicketStampBundleLayout.focus(
-                at: focusPoint,
+                at: value.location,
                 placement: openPlacement,
-                count: count
+                count: count,
+                rotationOffset: rotationOffset
             )
         case .shutdown:
             let dx = value.translation.width
@@ -390,7 +387,7 @@ struct TicketStampBundleDeckView: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             if style == .historyStrip {
-                fanScrollOffset = scrollOffset
+                fanRotationOffset = rotationOffset
             }
             focusPosition = next
             focusIndex = Int(next.rounded())
@@ -494,13 +491,13 @@ struct TicketStampBundleDeckView: View {
                 )
             withAnimation(animation) {
                 spread = 0
-                fanScrollOffset = 0
+                fanRotationOffset = 0
             } completion: {
                 guard !touch.active else { return }
                 snapFocusToNewest(newest)
             }
             if reduceMotion {
-                fanScrollOffset = 0
+                fanRotationOffset = 0
                 snapFocusToNewest(newest)
             }
         } else {
@@ -508,7 +505,7 @@ struct TicketStampBundleDeckView: View {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 spread = 0
-                fanScrollOffset = 0
+                fanRotationOffset = 0
                 snapFocusToNewest(newest)
             }
         }

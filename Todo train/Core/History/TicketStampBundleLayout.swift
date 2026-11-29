@@ -242,7 +242,13 @@ enum TicketStampBundleLayout {
     }
 
     /// 扇の座標系での指の位置から、弧の上で指の下にある切符の連続 focus（0…count−1）を求める。
-    static func focus(at point: CGPoint, placement: Placement, count: Int) -> CGFloat {
+    /// `rotationOffset` は扇全体を支点まわりに下へ回した分（度）。指の角度へ足してから focus に渡す。
+    static func focus(
+        at point: CGPoint,
+        placement: Placement,
+        count: Int,
+        rotationOffset: Double = 0
+    ) -> CGFloat {
         guard count > 1, placement.step > 0 else { return 0 }
         let pivot = screenPivot(for: placement)
         let topMid = CGPoint(
@@ -250,7 +256,7 @@ enum TicketStampBundleLayout {
             y: placement.frontOrigin.y
         )
         let bandOffset = angle(of: topMid, around: pivot) - placement.step / 2
-        let fingerAngle = angle(of: point, around: pivot) - bandOffset
+        let fingerAngle = angle(of: point, around: pivot) - bandOffset + rotationOffset
         return focus(forAngle: fingerAngle, count: count, step: placement.step)
     }
 
@@ -464,10 +470,30 @@ enum TicketStampBundleLayout {
         )
     }
 
-    /// 開いた扇の上端が `safeRect` より上にはみ出す量。はみ出していなければ 0。
-    static func openOverflow(count: Int, placement: Placement, safeRect: CGRect) -> CGFloat {
+    /// 開いた扇で最古のきっぷ上端が `safeRect.minY` に収まるまで、支点まわりに下へ回す最小角度（度）。はみ出していなければ 0。
+    static func overflowAngle(count: Int, placement: Placement, safeRect: CGRect) -> Double {
         let bounds = stackBounds(count: count, placement: placement)
-        return max(0, safeRect.minY - bounds.minY)
+        guard bounds.minY < safeRect.minY - 0.001 else { return 0 }
+        func fits(_ rotation: Double) -> Bool {
+            stackBounds(count: count, placement: placement, rotationOffsetDegrees: rotation).minY
+                >= safeRect.minY - 0.001
+        }
+        let slots = Double(max(count - 1, 1))
+        var high = placement.step * slots + 4
+        while high < 120, !fits(high) {
+            high += 8
+        }
+        guard fits(high) else { return high }
+        var low = 0.0
+        for _ in 0..<28 {
+            let mid = (low + high) / 2
+            if fits(mid) {
+                high = mid
+            } else {
+                low = mid
+            }
+        }
+        return high
     }
 
     /// 指の縦位置を 0（上端）…1（下端）に正規化する。
@@ -476,25 +502,11 @@ enum TicketStampBundleLayout {
         return min(1, max(0, (fingerY - safeRect.minY) / safeRect.height))
     }
 
-    /// 扇全体を下へずらす量。下端（`s` = 1）で 0、上端（`s` = 0）で `overflow`。
-    static func fanScrollOffset(overflow: CGFloat, fingerY: CGFloat, safeRect: CGRect) -> CGFloat {
-        guard overflow > 0 else { return 0 }
-        let s = fanScrollProgress(fingerY: fingerY, safeRect: safeRect)
-        return overflow * (1 - s)
-    }
-
-    static func placement(_ placement: Placement, scrollOffsetY: CGFloat) -> Placement {
-        guard abs(scrollOffsetY) > 0.0001 else { return placement }
-        return Placement(
-            ticket: placement.ticket,
-            radius: placement.radius,
-            pivot: placement.pivot,
-            step: placement.step,
-            frontOrigin: CGPoint(
-                x: placement.frontOrigin.x,
-                y: placement.frontOrigin.y + scrollOffsetY
-            )
-        )
+    /// 指の位置に応じた扇の下向き回転（度）。`s` = 1 で 0、`s` = 0 で `overflowAngle`。
+    static func rotationOffset(overflowAngle: Double, fingerY: CGFloat, safeRect: CGRect) -> Double {
+        guard overflowAngle > 0.0001 else { return 0 }
+        let s = Double(fanScrollProgress(fingerY: fingerY, safeRect: safeRect))
+        return overflowAngle * (1 - s)
     }
 
     static func frontRect(_ placement: Placement) -> CGRect {
@@ -520,11 +532,12 @@ enum TicketStampBundleLayout {
         focus: CGFloat,
         count: Int,
         placement: Placement,
-        safeRect: CGRect
+        safeRect: CGRect,
+        rotationOffsetDegrees: Double = 0
     ) -> CGSize {
         let lift = lift(index: index, focus: focus)
         guard lift > 0.0001 else { return .zero }
-        let angle = angle(index: index, count: count, step: placement.step)
+        let angle = angle(index: index, count: count, step: placement.step) - rotationOffsetDegrees
         let distance = placement.ticket.width * liftDistanceRatio
         let radial = radialPull(angle: angle, distance: distance)
         let aabb = cardBounds(placement: placement, angle: angle, extra: radial)
@@ -535,12 +548,16 @@ enum TicketStampBundleLayout {
         )
     }
 
-    static func stackBounds(count: Int, placement: Placement) -> CGRect {
+    static func stackBounds(
+        count: Int,
+        placement: Placement,
+        rotationOffsetDegrees: Double = 0
+    ) -> CGRect {
         var rect = CGRect.null
         let corners = ticketCorners(placement.ticket)
         let count = max(count, 1)
         for index in 0..<count {
-            let angle = angle(index: index, count: count, step: placement.step)
+            let angle = angle(index: index, count: count, step: placement.step) - rotationOffsetDegrees
             for corner in corners {
                 let rotated = rotate(corner, around: placement.pivot, degrees: angle)
                 let point = CGPoint(
