@@ -33,8 +33,8 @@ enum TicketStampBundleLayout {
     static let baseWidth: CGFloat = 300
     static let expandedHeightMaxRatio: CGFloat = 0.55
     static let liftDistanceRatio: CGFloat = 0.075
-    static let liftSpringResponse: Double = 0.12
-    static let liftSpringDamping: Double = 0.86
+    static let liftSpringResponse: Double = 0.08
+    static let liftSpringDamping: Double = 0.90
 
     static let cornerSealSideRatio: CGFloat = 0.38
     static let cornerSealCenterXRatio: CGFloat = 0.66
@@ -53,17 +53,20 @@ enum TicketStampBundleLayout {
         var safeLeading: CGFloat = 0
         var safeTrailing: CGFloat = 0
         var safeBottom: CGFloat = 0
+        /// ナビゲーションバーとは別に、画面内の上の見出しが占める高さ。
+        var topObstacle: CGFloat = 0
         /// タブバーとは別に、画面内の下ボタンが占める高さ。
         var bottomObstacle: CGFloat = 0
         var hubColumnWidth: CGFloat
 
         var safeRect: CGRect {
+            let top = max(0, safeTop) + max(0, topObstacle)
             let bottom = max(0, safeBottom) + max(0, bottomObstacle)
             return CGRect(
                 x: safeLeading,
-                y: safeTop,
+                y: top,
                 width: max(1, width - safeLeading - safeTrailing),
-                height: max(1, height - safeTop - bottom)
+                height: max(1, height - top - bottom)
             )
         }
 
@@ -211,6 +214,46 @@ enum TicketStampBundleLayout {
         return min(CGFloat(count - 1), max(0, raw))
     }
 
+    /// 扇の座標系での支点。
+    static func screenPivot(for placement: Placement) -> CGPoint {
+        CGPoint(
+            x: placement.frontOrigin.x + placement.pivot.x,
+            y: placement.frontOrigin.y + placement.pivot.y
+        )
+    }
+
+    /// 支点から見た点の角度（度）。左向き水平が 0、時計回り（上方向）が正。
+    static func angle(of point: CGPoint, around screenPivot: CGPoint) -> Double {
+        let dx = screenPivot.x - point.x
+        let dy = screenPivot.y - point.y
+        guard dx != 0 || dy != 0 else { return 0 }
+        return atan2(Double(dy), Double(dx)) * 180 / .pi
+    }
+
+    /// `angle(index:count:step:)` と同じ向きの角度を連続 focus（0…count−1）へ写す。
+    static func focus(forAngle degrees: Double, count: Int, step: Double) -> CGFloat {
+        guard count > 1, step > 0 else { return 0 }
+        let newest = Double(count - 1)
+        let maxAngle = angle(index: 0, count: count, step: step)
+        if degrees <= 0 { return CGFloat(newest) }
+        if degrees >= maxAngle { return 0 }
+        let raw = newest - degrees / step
+        return min(CGFloat(newest), max(0, CGFloat(raw)))
+    }
+
+    /// 扇の座標系での指の位置から、弧の上で指の下にある切符の連続 focus（0…count−1）を求める。
+    static func focus(at point: CGPoint, placement: Placement, count: Int) -> CGFloat {
+        guard count > 1, placement.step > 0 else { return 0 }
+        let pivot = screenPivot(for: placement)
+        let topMid = CGPoint(
+            x: placement.frontOrigin.x + placement.ticket.width / 2,
+            y: placement.frontOrigin.y
+        )
+        let bandOffset = angle(of: topMid, around: pivot) - placement.step / 2
+        let fingerAngle = angle(of: point, around: pivot) - bandOffset
+        return focus(forAngle: fingerAngle, count: count, step: placement.step)
+    }
+
     static func rotate(_ point: CGPoint, around pivot: CGPoint, degrees: Double) -> CGPoint {
         let theta = degrees * .pi / 180
         let dx = point.x - pivot.x
@@ -322,6 +365,17 @@ enum TicketStampBundleLayout {
         return min(ceiling, high + 0.4)
     }
 
+    /// 回転後の全きっぷの右端が安全領域の内側に収まっている。
+    static func rightEdgeIsClear(
+        count: Int,
+        placement: Placement,
+        safeRect: CGRect,
+        margin: CGFloat = 0
+    ) -> Bool {
+        let bounds = stackBounds(count: count, placement: placement)
+        return bounds.maxX <= safeRect.maxX - margin
+    }
+
     static func placement(spread: CGFloat, count: Int, screen: Screen) -> Placement {
         let count = max(count, 1)
         let compact = compactTicketSize()
@@ -333,9 +387,22 @@ enum TicketStampBundleLayout {
         let radius = radius(compactWidth: compact.width, expandedWidth: expanded.width, spread: spread)
         let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
         let openStep = expandedPerCardStep(count: count, ticket: expanded, screen: screen)
+        let openRadius = expanded.width * expandedRadiusRatio
+        let openPivot = Self.pivot(
+            ticketWidth: expanded.width,
+            ticketHeight: expanded.height,
+            radius: openRadius
+        )
         let step = lerp(compactStep(count: count), openStep, spread)
         let folded = collapsedFrontOrigin(count: count, screen: screen)
-        let opened = expandedFrontOrigin(ticket: expanded, screen: screen)
+        let opened = expandedFrontOrigin(
+            ticket: expanded,
+            count: count,
+            step: openStep,
+            radius: openRadius,
+            pivot: openPivot,
+            screen: screen
+        )
         return Placement(
             ticket: ticket,
             radius: radius,
@@ -438,15 +505,23 @@ enum TicketStampBundleLayout {
 
     static var collapsedFanHeight: CGFloat { collapsedFanSize.height }
 
-    /// 角の印が安全領域に残り、名前の書き出しが上端より下に残る、いちばん大きい総角。
+    /// 回転後の全きっぷが安全領域（左右・上端）に収まる、いちばん大きい総角。
     static func arcBudget(count: Int, ticket: CGSize, screen: Screen) -> Double {
         let slots = Double(max(count - 1, 1))
         let ceiling = maxExpandedStepDegrees * slots
-        let origin = expandedFrontOrigin(ticket: ticket, screen: screen)
         let radius = ticket.width * expandedRadiusRatio
         let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
+        let cardCount = max(count, 1)
         func fits(_ total: Double) -> Bool {
             let step = slots > 0 ? total / slots : 0
+            let origin = expandedFrontOrigin(
+                ticket: ticket,
+                count: cardCount,
+                step: step,
+                radius: radius,
+                pivot: pivot,
+                screen: screen
+            )
             let placement = Placement(
                 ticket: ticket,
                 radius: radius,
@@ -454,7 +529,7 @@ enum TicketStampBundleLayout {
                 step: step,
                 frontOrigin: origin
             )
-            return bandStaysInSafeArea(count: max(count, 1), placement: placement, screen: screen)
+            return bandStaysInSafeArea(count: cardCount, placement: placement, screen: screen)
         }
         guard fits(0) else { return 0 }
         if fits(ceiling) { return ceiling }
@@ -480,6 +555,13 @@ enum TicketStampBundleLayout {
     private static func bandStaysInSafeArea(count: Int, placement: Placement, screen: Screen) -> Bool {
         let safe = screen.safeRect.insetBy(dx: 1, dy: 1)
         guard safe.width > 2, safe.height > 2 else { return false }
+        guard rightEdgeIsClear(count: count, placement: placement, safeRect: safe) else {
+            return false
+        }
+        let bounds = stackBounds(count: count, placement: placement)
+        if bounds.minX < safe.minX || bounds.minY < safe.minY || bounds.maxY > screen.safeRect.maxY {
+            return false
+        }
         for index in 0..<count {
             let mark = markCenter(index: index, count: count, placement: placement)
             if !safe.contains(mark) { return false }
@@ -510,7 +592,15 @@ enum TicketStampBundleLayout {
         return CGPoint(x: right - bounds.maxX, y: bottom - bounds.maxY)
     }
 
-    private static func expandedFrontOrigin(ticket: CGSize, screen: Screen) -> CGPoint {
+    private static func expandedFrontOrigin(
+        ticket: CGSize,
+        count: Int,
+        step: Double,
+        radius: CGFloat,
+        pivot: CGPoint,
+        screen: Screen
+    ) -> CGPoint {
+        let safe = screen.safeRect.insetBy(dx: 1, dy: 0)
         let columnX = screen.width - screen.hubColumnWidth
         var origin = CGPoint(
             x: columnX + (screen.hubColumnWidth - ticket.width) / 2,
@@ -520,6 +610,12 @@ enum TicketStampBundleLayout {
         let shift = shiftInto(rect, safe: screen.safeRect)
         origin.x += shift.width
         origin.y += shift.height
+        let bounds = localStackBounds(ticket: ticket, pivot: pivot, step: step, count: max(count, 1))
+        let overflowRight = (origin.x + bounds.maxX) - safe.maxX
+        if overflowRight > 0 {
+            let maxShiftLeft = max(0, origin.x + min(0, bounds.minX) - safe.minX)
+            origin.x -= min(overflowRight, maxShiftLeft)
+        }
         return origin
     }
 

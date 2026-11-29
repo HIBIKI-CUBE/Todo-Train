@@ -120,9 +120,7 @@ enum FocusUIPreview {
         switch state {
         case "shutdownBundle", "shutdownBundlePeel", "shutdownBundleLandscape", "shutdownBundlePeelLandscape",
             "historyBundle", "historyBundleLandscape", "historyEmptyBundle",
-            "historyBundleMany", "historyBundleManyLandscape",
-            "historyBundleViewer", "historyBundleViewerLandscape",
-            "historyBundleViewerBoundary", "historyBundleViewerBoundaryLandscape":
+            "historyBundleMany", "historyBundleManyLandscape":
             try configureTicketBundlePreview(manager: manager, context: context, state: state)
             manager.uiPreviewLandscape = wantsLandscape
             manager.uiPreviewBundleSpread = requestedBundleSpread

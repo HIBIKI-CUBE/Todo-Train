@@ -103,10 +103,7 @@ final class SessionManager {
     var uiPreviewSuppressMotion: Bool = false
     var uiPreviewShowsServiceShutdown: Bool = false
     var uiPreviewSelectHistoryTab: Bool = false
-    var uiPreviewShowsBundleViewer: Bool = false
-    var uiPreviewBundleViewerDayKey: String?
     var uiPreviewBundleFocusIndex: Int = 0
-    var uiPreviewBundleViewerFlatIndex: Int?
     /// 束の扇をこの spread（0...1）で止める。
     var uiPreviewBundleSpread: Double?
     /// 0 が最古、1 が最新。束の扇をこの位置で止める。
