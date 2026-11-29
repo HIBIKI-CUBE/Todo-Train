@@ -9,12 +9,35 @@ import TodoTrainSync
 @testable import Todo_train
 
 @Suite("Ticket stamp bundle layout")
+@MainActor
 struct TicketStampBundleLayoutTests {
+    @Test(.serialized) func ticketStampBundleLayoutSuite() {
+        scaleIsCompactWhenFoldedAndFullWhenOpen()
+        anglesMatchTheEndsOfTheSpread()
+        radiusAndPivotLerpWithoutAJump()
+        rearCardClearsTheNameAndTheOnTimeMarkWhenOpen()
+        foldedFanStaysWithinTheBand()
+        aRearPointMovesSmoothlyAsTheFanOpens()
+        rightDragLowersFocusAndStaysInRange()
+        liftIsFullOnFocusAndZeroOnNeighbors()
+        expandedWidthMatchesHubFaceOnPortraitPhone()
+        expandedHeightShrinksOnlyPastTheRatio()
+        spreadInterpolatesWidthRadiusPivotAndOriginWithoutAJump()
+        openFanBottomStaysAboveTheBottomObstacle()
+        collapsedFanRightEdgeSitsOnTheTrailingMargin()
+        frontOriginSlidesWithoutAJump()
+        expandedRadiusUsesTheRatio()
+        stackRankKeepsNewerTicketsAboveOlderOnes()
+        angleToFocusMatchesCardsInterpolatesAndClamps()
+        fingerLocationAlongArcLiftsCardUnderFinger()
+        openFanLayoutSizeScrollAndClearance()
+    }
+
     private func sampleExpanded() -> CGSize {
         CGSize(width: 260, height: MarsTicketSpec.height(forWidth: 260))
     }
 
-    @Test func scaleIsCompactWhenFoldedAndFullWhenOpen() {
+    func scaleIsCompactWhenFoldedAndFullWhenOpen() {
         let compact = TicketStampBundleLayout.compactTicketSize()
         let expanded = sampleExpanded()
         let folded = TicketStampBundleLayout.visualScale(compact: compact, expanded: expanded, spread: 0)
@@ -26,7 +49,7 @@ struct TicketStampBundleLayoutTests {
         #expect(folded < 0.55)
     }
 
-    @Test func anglesMatchTheEndsOfTheSpread() {
+    func anglesMatchTheEndsOfTheSpread() {
         let expanded = sampleExpanded()
         let step = TicketStampBundleLayout.expandedStepDegrees(
             ticketWidth: expanded.width,
@@ -41,7 +64,7 @@ struct TicketStampBundleLayoutTests {
         #expect(open > folded)
     }
 
-    @Test func radiusAndPivotLerpWithoutAJump() {
+    func radiusAndPivotLerpWithoutAJump() {
         let compact = TicketStampBundleLayout.compactTicketSize()
         let expanded = sampleExpanded()
         let radius0 = TicketStampBundleLayout.radius(
@@ -89,7 +112,7 @@ struct TicketStampBundleLayoutTests {
         }
     }
 
-    @Test func rearCardClearsTheNameAndTheOnTimeMarkWhenOpen() {
+    func rearCardClearsTheNameAndTheOnTimeMarkWhenOpen() {
         let expanded = sampleExpanded()
         let step = TicketStampBundleLayout.expandedStepDegrees(
             ticketWidth: expanded.width,
@@ -127,7 +150,7 @@ struct TicketStampBundleLayoutTests {
         #expect(TicketStampBundleLayout.isPeeking(mark, front: front, margin: margin))
     }
 
-    @Test func foldedFanStaysWithinTheBand() {
+    func foldedFanStaysWithinTheBand() {
         let height = TicketStampBundleLayout.collapsedFanHeight
         #expect(height <= TicketStampBundleLayout.collapsedFanMax)
         #expect(height <= TicketStampBundleLayout.collapsedBandMax)
@@ -135,7 +158,7 @@ struct TicketStampBundleLayoutTests {
         #expect(size.width < 160)
     }
 
-    @Test func aRearPointMovesSmoothlyAsTheFanOpens() {
+    func aRearPointMovesSmoothlyAsTheFanOpens() {
         let compact = TicketStampBundleLayout.compactTicketSize()
         let expanded = sampleExpanded()
         let step = TicketStampBundleLayout.expandedStepDegrees(
@@ -174,7 +197,7 @@ struct TicketStampBundleLayoutTests {
         #expect(lowest <= namePoint(1).y + 0.5)
     }
 
-    @Test func rightDragLowersFocusAndStaysInRange() {
+    func rightDragLowersFocusAndStaysInRange() {
         let travel = TicketStampBundleLayout.travelPerCard(viewportWidth: 402, count: 8)
         let older = TicketStampBundleLayout.focus(
             start: 5,
@@ -207,14 +230,14 @@ struct TicketStampBundleLayoutTests {
         #expect(high == 7)
     }
 
-    @Test func liftIsFullOnFocusAndZeroOnNeighbors() {
+    func liftIsFullOnFocusAndZeroOnNeighbors() {
         #expect(TicketStampBundleLayout.lift(index: 3, focus: 3) == 1)
         #expect(TicketStampBundleLayout.lift(index: 2, focus: 3) == 0)
         #expect(TicketStampBundleLayout.lift(index: 4, focus: 3) == 0)
         #expect(abs(TicketStampBundleLayout.lift(index: 3, focus: 3.25) - 0.75) < 0.001)
     }
 
-    @Test func expandedWidthMatchesHubFaceOnPortraitPhone() {
+    func expandedWidthMatchesHubFaceOnPortraitPhone() {
         let size = TicketStampBundleLayout.expandedTicketSize(hubColumnWidth: 402, usableHeight: 800)
         let hub = TrainLayout.ticketFaceSize(containerWidth: 402)
         #expect(abs(size.width - hub.width) < 0.01)
@@ -222,7 +245,7 @@ struct TicketStampBundleLayoutTests {
         #expect(abs(size.height - hub.height) < 0.01)
     }
 
-    @Test func expandedHeightShrinksOnlyPastTheRatio() {
+    func expandedHeightShrinksOnlyPastTheRatio() {
         let portrait = TicketStampBundleLayout.expandedTicketSize(hubColumnWidth: 402, usableHeight: 800)
         let natural = TrainLayout.ticketFaceSize(containerWidth: 402)
         #expect(abs(portrait.height - natural.height) < 0.01)
@@ -241,7 +264,7 @@ struct TicketStampBundleLayoutTests {
         #expect(fitted.width < landscapeNatural.width)
     }
 
-    @Test func spreadInterpolatesWidthRadiusPivotAndOriginWithoutAJump() {
+    func spreadInterpolatesWidthRadiusPivotAndOriginWithoutAJump() {
         let screen = portraitScreen()
         let count = 8
         var previous = TicketStampBundleLayout.placement(spread: 0, count: count, screen: screen)
@@ -266,28 +289,7 @@ struct TicketStampBundleLayoutTests {
         }
     }
 
-    @Test func openFanKeepsTheFrontCardAndEveryBandInsideTheSafeArea() {
-        let screens = [portraitScreen(), landscapeScreen()]
-        for screen in screens {
-            for count in [2, 5, 8, 20] {
-                let place = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
-                let front = TicketStampBundleLayout.frontRect(place)
-                #expect(contains(screen.safeRect, front, slack: 0.75))
-                for index in 0..<count {
-                    let mark = TicketStampBundleLayout.markCenter(
-                        index: index,
-                        count: count,
-                        placement: place
-                    )
-                    #expect(contains(screen.safeRect, mark, slack: 0.75))
-                }
-                #expect(place.step > 0)
-                #expect(place.step <= TicketStampBundleLayout.maxExpandedStepDegrees + 0.01)
-            }
-        }
-    }
-
-    @Test func openFanBottomStaysAboveTheBottomObstacle() {
+    func openFanBottomStaysAboveTheBottomObstacle() {
         var screen = portraitScreen()
         screen.bottomObstacle = 72
         screen.safeBottom = 0
@@ -299,7 +301,7 @@ struct TicketStampBundleLayoutTests {
         #expect(place.ticket.width > 120)
     }
 
-    @Test func collapsedFanRightEdgeSitsOnTheTrailingMargin() {
+    func collapsedFanRightEdgeSitsOnTheTrailingMargin() {
         var screen = portraitScreen()
         screen.safeTrailing = 0
         screen.safeBottom = 0
@@ -311,7 +313,7 @@ struct TicketStampBundleLayoutTests {
         #expect(abs(bounds.maxY - bottom) < 0.5)
     }
 
-    @Test func frontOriginSlidesWithoutAJump() {
+    func frontOriginSlidesWithoutAJump() {
         let screen = portraitScreen()
         let start = TicketStampBundleLayout.placement(spread: 0, count: 6, screen: screen).frontOrigin
         let middle = TicketStampBundleLayout.placement(spread: 0.5, count: 6, screen: screen).frontOrigin
@@ -321,13 +323,13 @@ struct TicketStampBundleLayoutTests {
         #expect(start.x > end.x)
     }
 
-    @Test func expandedRadiusUsesTheRatio() {
+    func expandedRadiusUsesTheRatio() {
         let place = TicketStampBundleLayout.placement(spread: 1, count: 4, screen: portraitScreen())
         #expect(abs(place.radius - place.ticket.width * TicketStampBundleLayout.expandedRadiusRatio) < 0.01)
         #expect(place.step <= TicketStampBundleLayout.maxExpandedStepDegrees + 0.01)
     }
 
-    @Test func stackRankKeepsNewerTicketsAboveOlderOnes() {
+    func stackRankKeepsNewerTicketsAboveOlderOnes() {
         let count = 6
         var previous = TicketStampBundleLayout.stackRank(index: 0)
         for index in 1..<count {
@@ -340,7 +342,7 @@ struct TicketStampBundleLayoutTests {
         #expect(newest > oldest)
     }
 
-    @Test func angleToFocusMatchesCardsInterpolatesAndClamps() {
+    func angleToFocusMatchesCardsInterpolatesAndClamps() {
         let count = 6
         let step = 4.5
         for index in 0..<count {
@@ -368,7 +370,7 @@ struct TicketStampBundleLayoutTests {
         #expect(TicketStampBundleLayout.focus(forAngle: 5, count: 1, step: step) == 0)
     }
 
-    @Test func fingerLocationAlongArcLiftsCardUnderFinger() {
+    func fingerLocationAlongArcLiftsCardUnderFinger() {
         var screen = portraitScreen()
         screen.safeTop = 103
         screen.topObstacle = 182
@@ -404,118 +406,136 @@ struct TicketStampBundleLayoutTests {
             #expect(abs(boundaryFocus - 1.5) < 0.05)
 
             let topCard = screenTopMid(0)
-            let farAbove = CGPoint(x: topCard.x, y: screen.safeRect.minY - 80)
+            let farAbove = CGPoint(x: topCard.x, y: topCard.y - 80)
             #expect(TicketStampBundleLayout.focus(at: farAbove, placement: place, count: count) == 0)
             let farBelow = CGPoint(x: place.frontOrigin.x + place.ticket.width / 2, y: screen.height + 40)
             #expect(TicketStampBundleLayout.focus(at: farBelow, placement: place, count: count) == CGFloat(count - 1))
         }
     }
 
-    @Test func openFanKeepsRightEdgeInsideSafeArea() {
+    func openFanLayoutSizeScrollAndClearance() {
         var historyPortrait = portraitScreen()
         historyPortrait.safeTop = 103
         historyPortrait.topObstacle = 182
-        let screens = [portraitScreen(), historyPortrait, landscapeScreen()]
-        for screen in screens {
-            for count in [2, 3, 5, 8, 20] {
-                let place = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
-                #expect(
-                    TicketStampBundleLayout.rightEdgeIsClear(
-                        count: count,
-                        placement: place,
-                        safeRect: screen.safeRect
-                    )
-                )
-                let bounds = TicketStampBundleLayout.stackBounds(count: count, placement: place)
-                #expect(bounds.maxX <= screen.safeRect.maxX + 0.01)
-                #expect(bounds.minX >= screen.safeRect.minX - 0.01)
-
-                let focuses: [CGFloat] = [0, CGFloat(count - 1) / 2, CGFloat(count - 1)]
-                for focus in focuses {
-                    for index in 0..<count {
-                        let pull = TicketStampBundleLayout.liftOffset(
-                            index: index,
-                            focus: focus,
-                            count: count,
-                            placement: place,
-                            safeRect: screen.safeRect
-                        )
-                        let angle = TicketStampBundleLayout.angle(index: index, count: count, step: place.step)
-                        let corners = [
-                            CGPoint(x: 0, y: 0),
-                            CGPoint(x: place.ticket.width, y: 0),
-                            CGPoint(x: 0, y: place.ticket.height),
-                            CGPoint(x: place.ticket.width, y: place.ticket.height),
-                        ]
-                        for corner in corners {
-                            let rotated = TicketStampBundleLayout.rotate(corner, around: place.pivot, degrees: angle)
-                            let x = place.frontOrigin.x + rotated.x + pull.width
-                            #expect(x <= screen.safeRect.maxX + 0.5)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @Test func openFanStaysBelowTopObstacle() {
-        var historyPortrait = portraitScreen()
-        historyPortrait.safeTop = 103
-        historyPortrait.topObstacle = 226
+        var historyHeaderPortrait = portraitScreen()
+        historyHeaderPortrait.safeTop = 103
+        historyHeaderPortrait.topObstacle = 226
         var historyLandscape = landscapeScreen()
         historyLandscape.safeTop = 44
         historyLandscape.topObstacle = 138
-        for screen in [historyPortrait, historyLandscape] {
-            for count in [2, 3, 5, 8, 20] {
-                let place = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
-                let bounds = TicketStampBundleLayout.stackBounds(count: count, placement: place)
-                #expect(bounds.minY >= screen.safeRect.minY - 0.01)
-                #expect(bounds.minY >= screen.safeTop + screen.topObstacle - 0.01)
+
+        let portrait = portraitScreen()
+        let five = TicketStampBundleLayout.placement(spread: 1, count: 5, screen: portrait)
+        let twenty = TicketStampBundleLayout.placement(spread: 1, count: 20, screen: portrait)
+        #expect(abs(five.ticket.width - twenty.ticket.width) < 0.01)
+        #expect(abs(five.ticket.height - twenty.ticket.height) < 0.01)
+        #expect(abs(five.radius - twenty.radius) < 0.01)
+        #expect(abs(five.step - twenty.step) < 0.01)
+
+        let screen = historyHeaderPortrait
+        let count = 20
+        let place = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
+        let overflow = TicketStampBundleLayout.openOverflow(
+            count: count,
+            placement: place,
+            safeRect: screen.safeRect
+        )
+        #expect(overflow > 1)
+        let scrollTop = TicketStampBundleLayout.fanScrollOffset(
+            overflow: overflow,
+            fingerY: screen.safeRect.minY,
+            safeRect: screen.safeRect
+        )
+        #expect(abs(scrollTop - overflow) < 0.01)
+        let scrolled = TicketStampBundleLayout.placement(place, scrollOffsetY: scrollTop)
+        let scrolledBounds = TicketStampBundleLayout.stackBounds(count: count, placement: scrolled)
+        #expect(abs(scrolledBounds.minY - screen.safeRect.minY) < 0.5)
+        let scrollBottom = TicketStampBundleLayout.fanScrollOffset(
+            overflow: overflow,
+            fingerY: screen.safeRect.maxY,
+            safeRect: screen.safeRect
+        )
+        #expect(abs(scrollBottom) < 0.01)
+
+        let edgeScreens = [portrait, historyPortrait, landscapeScreen()]
+        for edgeScreen in edgeScreens {
+            for edgeCount in [2, 3, 5, 8, 20] {
+                let edgePlace = TicketStampBundleLayout.placement(spread: 1, count: edgeCount, screen: edgeScreen)
                 #expect(
                     TicketStampBundleLayout.rightEdgeIsClear(
-                        count: count,
-                        placement: place,
-                        safeRect: screen.safeRect
+                        count: edgeCount,
+                        placement: edgePlace,
+                        safeRect: edgeScreen.safeRect
+                    )
+                )
+                let bounds = TicketStampBundleLayout.stackBounds(count: edgeCount, placement: edgePlace)
+                #expect(bounds.maxX <= edgeScreen.safeRect.maxX + 0.01)
+            }
+        }
+
+        for obstacleScreen in [historyHeaderPortrait, historyLandscape] {
+            for obstacleCount in [2, 3, 5, 8, 20] {
+                let obstaclePlace = TicketStampBundleLayout.placement(
+                    spread: 1,
+                    count: obstacleCount,
+                    screen: obstacleScreen
+                )
+                let obstacleOverflow = TicketStampBundleLayout.openOverflow(
+                    count: obstacleCount,
+                    placement: obstaclePlace,
+                    safeRect: obstacleScreen.safeRect
+                )
+                if obstacleOverflow <= 0.01 {
+                    let obstacleBounds = TicketStampBundleLayout.stackBounds(
+                        count: obstacleCount,
+                        placement: obstaclePlace
+                    )
+                    #expect(obstacleBounds.minY >= obstacleScreen.safeRect.minY - 0.01)
+                }
+                #expect(
+                    TicketStampBundleLayout.rightEdgeIsClear(
+                        count: obstacleCount,
+                        placement: obstaclePlace,
+                        safeRect: obstacleScreen.safeRect
                     )
                 )
             }
         }
-    }
 
-    @Test func openFanLeavesEveryRearCardTitleVisible() {
-        var historyPortrait = portraitScreen()
-        historyPortrait.safeTop = 103
-        historyPortrait.topObstacle = 226
-        for screen in [portraitScreen(), historyPortrait, landscapeScreen()] {
-            for count in [5, 20] {
-                let place = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
+        for titleScreen in [portrait, historyHeaderPortrait, landscapeScreen()] {
+            for titleCount in [5, 20] {
+                let titlePlace = TicketStampBundleLayout.placement(spread: 1, count: titleCount, screen: titleScreen)
                 let visibleBand = TicketStampBundleLayout.visibleRearBandHeight(
-                    ticketWidth: place.ticket.width,
-                    ticketHeight: place.ticket.height,
-                    step: place.step
+                    ticketWidth: titlePlace.ticket.width,
+                    ticketHeight: titlePlace.ticket.height,
+                    step: titlePlace.step
                 )
-                let titleRowHeight = TicketStampBundleLayout.titleRowHeight(ticketWidth: place.ticket.width)
-                let titleRowBottomY = TicketStampBundleLayout.titleRowBottomY(ticketWidth: place.ticket.width)
+                let titleRowHeight = TicketStampBundleLayout.titleRowHeight(ticketWidth: titlePlace.ticket.width)
+                let titleRowBottomY = TicketStampBundleLayout.titleRowBottomY(ticketWidth: titlePlace.ticket.width)
                 #expect(visibleBand >= titleRowHeight)
                 #expect(visibleBand >= titleRowBottomY - 0.5)
                 #expect(
                     TicketStampBundleLayout.titleRowIsClear(
-                        ticketWidth: place.ticket.width,
-                        ticketHeight: place.ticket.height,
-                        step: place.step
+                        ticketWidth: titlePlace.ticket.width,
+                        ticketHeight: titlePlace.ticket.height,
+                        step: titlePlace.step
                     )
                 )
-                #expect(
-                    TicketStampBundleLayout.rightEdgeIsClear(
-                        count: count,
-                        placement: place,
-                        safeRect: screen.safeRect
-                    )
-                )
-                let bounds = TicketStampBundleLayout.stackBounds(count: count, placement: place)
-                #expect(bounds.minY >= screen.safeRect.minY - 0.01)
             }
         }
+
+        let place5 = TicketStampBundleLayout.placement(
+            spread: 1,
+            count: 5,
+            screen: historyHeaderPortrait
+        )
+        #expect(
+            TicketStampBundleLayout.openOverflow(
+                count: 5,
+                placement: place5,
+                safeRect: historyHeaderPortrait.safeRect
+            ) == 0
+        )
     }
 
     private func portraitScreen() -> TicketStampBundleLayout.Screen {

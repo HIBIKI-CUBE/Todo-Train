@@ -239,6 +239,7 @@ struct HistoryView: View {
                 bundleTouching: $bundleTouching,
                 pinnedSpread: previewPinnedSpread,
                 pinnedFocusUnit: previewPinnedFocusUnit,
+                pinnedFingerS: previewPinnedFingerS,
                 playsSpreadDemo: previewPlaysSpreadDemo,
                 topObstacle: dayHeaderHeight,
                 bottomObstacle: 0
@@ -555,6 +556,15 @@ struct HistoryView: View {
     private var previewPinnedFocusUnit: CGFloat? {
         #if DEBUG
         if let value = sessionManager.uiPreviewBundleFocus {
+            return CGFloat(value)
+        }
+        #endif
+        return nil
+    }
+
+    private var previewPinnedFingerS: CGFloat? {
+        #if DEBUG
+        if let value = sessionManager.uiPreviewBundleFingerS {
             return CGFloat(value)
         }
         #endif

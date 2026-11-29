@@ -319,30 +319,12 @@ enum TicketStampBundleLayout {
         return max(0, -rotatedTop.y)
     }
 
+    /// 1 枚奥の題名行が見える角度。`expandedStepDegrees` の題名・帯の判定と同じ。
     static func titleClearStepDegrees(ticketWidth: CGFloat, ticketHeight: CGFloat) -> Double {
-        let ceiling = maxExpandedStepDegrees
-        guard titleRowIsClear(
-            ticketWidth: ticketWidth,
-            ticketHeight: ticketHeight,
-            step: ceiling
-        ) else {
-            return ceiling
-        }
-        var low = 0.0
-        var high = ceiling
-        for _ in 0..<24 {
-            let mid = (low + high) / 2
-            if titleRowIsClear(
-                ticketWidth: ticketWidth,
-                ticketHeight: ticketHeight,
-                step: mid
-            ) {
-                high = mid
-            } else {
-                low = mid
-            }
-        }
-        return high
+        min(
+            expandedStepDegrees(ticketWidth: ticketWidth, ticketHeight: ticketHeight),
+            maxExpandedStepDegrees
+        )
     }
 
     /// 角判の「定時」の下端。風景印を luxury 1 で置いた位置。
@@ -446,19 +428,14 @@ enum TicketStampBundleLayout {
     static func placement(spread: CGFloat, count: Int, screen: Screen) -> Placement {
         let count = max(count, 1)
         let compact = compactTicketSize()
-        let naturalExpanded = expandedTicketSize(
+        let expanded = expandedTicketSize(
             hubColumnWidth: screen.hubColumnWidth,
             usableHeight: screen.usableHeight
-        )
-        let expanded = fittedExpandedTicketSize(
-            count: count,
-            natural: naturalExpanded,
-            screen: screen
         )
         let ticket = ticketSize(compact: compact, expanded: expanded, spread: spread)
         let radius = radius(compactWidth: compact.width, expandedWidth: expanded.width, spread: spread)
         let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
-        let openStep = expandedPerCardStep(count: count, ticket: expanded, screen: screen)
+        let openStep = expandedPerCardStep(ticket: expanded)
         let openRadius = expanded.width * expandedRadiusRatio
         let openPivot = Self.pivot(
             ticketWidth: expanded.width,
@@ -487,52 +464,37 @@ enum TicketStampBundleLayout {
         )
     }
 
-    private static func fittedExpandedTicketSize(
-        count: Int,
-        natural: CGSize,
-        screen: Screen
-    ) -> CGSize {
-        guard count > 1 else { return natural }
-        func fitsWidth(_ width: CGFloat) -> Bool {
-            let size = CGSize(width: width, height: MarsTicketSpec.height(forWidth: width))
-            let step = titleClearStepDegrees(ticketWidth: size.width, ticketHeight: size.height)
-            let radius = size.width * expandedRadiusRatio
-            let pivot = Self.pivot(ticketWidth: size.width, ticketHeight: size.height, radius: radius)
-            let origin = expandedFrontOrigin(
-                ticket: size,
-                count: count,
-                step: step,
-                radius: radius,
-                pivot: pivot,
-                screen: screen
+    /// 開いた扇の上端が `safeRect` より上にはみ出す量。はみ出していなければ 0。
+    static func openOverflow(count: Int, placement: Placement, safeRect: CGRect) -> CGFloat {
+        let bounds = stackBounds(count: count, placement: placement)
+        return max(0, safeRect.minY - bounds.minY)
+    }
+
+    /// 指の縦位置を 0（上端）…1（下端）に正規化する。
+    static func fanScrollProgress(fingerY: CGFloat, safeRect: CGRect) -> CGFloat {
+        guard safeRect.height > 0 else { return 0 }
+        return min(1, max(0, (fingerY - safeRect.minY) / safeRect.height))
+    }
+
+    /// 扇全体を下へずらす量。下端（`s` = 1）で 0、上端（`s` = 0）で `overflow`。
+    static func fanScrollOffset(overflow: CGFloat, fingerY: CGFloat, safeRect: CGRect) -> CGFloat {
+        guard overflow > 0 else { return 0 }
+        let s = fanScrollProgress(fingerY: fingerY, safeRect: safeRect)
+        return overflow * (1 - s)
+    }
+
+    static func placement(_ placement: Placement, scrollOffsetY: CGFloat) -> Placement {
+        guard abs(scrollOffsetY) > 0.0001 else { return placement }
+        return Placement(
+            ticket: placement.ticket,
+            radius: placement.radius,
+            pivot: placement.pivot,
+            step: placement.step,
+            frontOrigin: CGPoint(
+                x: placement.frontOrigin.x,
+                y: placement.frontOrigin.y + scrollOffsetY
             )
-            let placement = Placement(
-                ticket: size,
-                radius: radius,
-                pivot: pivot,
-                step: step,
-                frontOrigin: origin
-            )
-            return bandStaysInSafeArea(count: count, placement: placement, screen: screen)
-        }
-        if fitsWidth(natural.width) {
-            return natural
-        }
-        let minWidth = min(natural.width, 48)
-        guard fitsWidth(minWidth) else {
-            return CGSize(width: minWidth, height: MarsTicketSpec.height(forWidth: minWidth))
-        }
-        var low = minWidth
-        var high = natural.width
-        for _ in 0..<24 {
-            let mid = (low + high) / 2
-            if fitsWidth(mid) {
-                low = mid
-            } else {
-                high = mid
-            }
-        }
-        return CGSize(width: low, height: MarsTicketSpec.height(forWidth: low))
+        )
     }
 
     static func frontRect(_ placement: Placement) -> CGRect {
@@ -666,10 +628,8 @@ enum TicketStampBundleLayout {
         return low
     }
 
-    private static func expandedPerCardStep(count: Int, ticket: CGSize, screen: Screen) -> Double {
-        let clear = expandedStepDegrees(ticketWidth: ticket.width, ticketHeight: ticket.height)
-        let budget = arcBudget(count: count, ticket: ticket, screen: screen)
-        return step(count: count, clearStep: clear, arcBudget: budget)
+    private static func expandedPerCardStep(ticket: CGSize) -> Double {
+        titleClearStepDegrees(ticketWidth: ticket.width, ticketHeight: ticket.height)
     }
 
     private static func bandStaysInSafeArea(count: Int, placement: Placement, screen: Screen) -> Bool {
@@ -722,19 +682,25 @@ enum TicketStampBundleLayout {
     ) -> CGPoint {
         let safe = screen.safeRect.insetBy(dx: 1, dy: 0)
         let columnX = screen.width - screen.hubColumnWidth
+        let bounds = localStackBounds(ticket: ticket, pivot: pivot, step: step, count: max(count, 1))
+        let stackHeight = bounds.maxY - bounds.minY
+        let bottomAlignedY = screen.safeRect.maxY - bottomClearance - bounds.maxY
+        let topAlignedY = safe.minY - bounds.minY
+        let fitsInSafeHeight = stackHeight <= safe.height
         var origin = CGPoint(
             x: columnX + (screen.hubColumnWidth - ticket.width) / 2,
-            y: screen.safeRect.maxY - bottomClearance - ticket.height
+            y: (count <= 5 || fitsInSafeHeight) ? topAlignedY : bottomAlignedY
         )
-        let rect = CGRect(origin: origin, size: ticket)
-        let shift = shiftInto(rect, safe: screen.safeRect)
-        origin.x += shift.width
-        origin.y += shift.height
-        let bounds = localStackBounds(ticket: ticket, pivot: pivot, step: step, count: max(count, 1))
-        let overflowRight = (origin.x + bounds.maxX) - safe.maxX
-        if overflowRight > 0 {
-            let maxShiftLeft = max(0, origin.x + min(0, bounds.minX) - safe.minX)
-            origin.x -= min(overflowRight, maxShiftLeft)
+        let stackMaxX = origin.x + bounds.maxX
+        if stackMaxX > safe.maxX {
+            origin.x -= stackMaxX - safe.maxX
+        }
+        let stackMinX = origin.x + bounds.minX
+        if stackMinX < safe.minX {
+            let nudge = safe.minX - stackMinX
+            if origin.x + bounds.maxX + nudge <= safe.maxX + 0.01 {
+                origin.x += nudge
+            }
         }
         return origin
     }
