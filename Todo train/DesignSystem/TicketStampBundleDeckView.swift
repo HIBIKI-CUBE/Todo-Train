@@ -253,6 +253,7 @@ struct TicketStampBundleDeckView: View {
                     )
                 )
                 .offset(x: pull.width, y: pull.height)
+                .scaleEffect(TicketStampBundleLayout.liftFocusScale(for: lift))
                 .shadow(
                     color: .black.opacity(0.10 + 0.14 * lift),
                     radius: 2 + 6 * lift,

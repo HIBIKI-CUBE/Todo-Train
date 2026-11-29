@@ -31,6 +31,9 @@ struct TicketStampBundleLayoutTests {
         angleToFocusMatchesCardsInterpolatesAndClamps()
         fingerLocationAlongArcLiftsCardUnderFinger()
         openFanLayoutSizeRotationAndClearance()
+        openFanLeftEdgeStaysInsideSafeMarginAcrossRotation()
+        liftOffsetDoesNotSlideHorizontallyIntoSafeRect()
+        liftedFocusScaleStaysInsideSafeRect()
     }
 
     private func sampleExpanded() -> CGSize {
@@ -325,8 +328,103 @@ struct TicketStampBundleLayoutTests {
 
     func expandedRadiusUsesTheRatio() {
         let place = TicketStampBundleLayout.placement(spread: 1, count: 4, screen: portraitScreen())
-        #expect(abs(place.radius - place.ticket.width * TicketStampBundleLayout.expandedRadiusRatio) < 0.01)
+        let cap = place.ticket.width * TicketStampBundleLayout.expandedRadiusRatio
+        #expect(place.radius <= cap + 0.01)
+        #expect(place.radius > place.ticket.width * 0.5)
         #expect(place.step <= TicketStampBundleLayout.maxExpandedStepDegrees + 0.01)
+    }
+
+    func openFanLeftEdgeStaysInsideSafeMarginAcrossRotation() {
+        var historyHeaderPortrait = portraitScreen()
+        historyHeaderPortrait.safeTop = 103
+        historyHeaderPortrait.topObstacle = 226
+        let screens = [portraitScreen(), historyHeaderPortrait, landscapeScreen()]
+        for screen in screens {
+            for count in [2, 3, 5, 8, 20] {
+                let place = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
+                let overflow = TicketStampBundleLayout.overflowAngle(
+                    count: count,
+                    placement: place,
+                    safeRect: screen.safeRect
+                )
+                let leftLimit = screen.safeRect.minX + TicketStampBundleLayout.safeMargin
+                for rotation in TicketStampBundleLayout.rotationOffsetsToCheck(overflowAngle: overflow) {
+                    let bounds = TicketStampBundleLayout.stackBounds(
+                        count: count,
+                        placement: place,
+                        rotationOffsetDegrees: rotation
+                    )
+                    #expect(bounds.minX >= leftLimit - 0.01)
+                }
+            }
+        }
+    }
+
+    func liftOffsetDoesNotSlideHorizontallyIntoSafeRect() {
+        var historyHeaderPortrait = portraitScreen()
+        historyHeaderPortrait.safeTop = 103
+        historyHeaderPortrait.topObstacle = 226
+        let screens = [portraitScreen(), historyHeaderPortrait, landscapeScreen()]
+        for screen in screens {
+            for count in [5, 20] {
+                let place = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
+                let overflow = TicketStampBundleLayout.overflowAngle(
+                    count: count,
+                    placement: place,
+                    safeRect: screen.safeRect
+                )
+                for rotation in TicketStampBundleLayout.rotationOffsetsToCheck(overflowAngle: overflow) {
+                    for index in 0..<count {
+                        let focus = CGFloat(index)
+                        let offset = TicketStampBundleLayout.liftOffset(
+                            index: index,
+                            focus: focus,
+                            count: count,
+                            placement: place,
+                            safeRect: screen.safeRect,
+                            rotationOffsetDegrees: rotation
+                        )
+                        let lift = TicketStampBundleLayout.lift(index: index, focus: focus)
+                        let radialDistance = place.ticket.width * TicketStampBundleLayout.liftDistanceRatio * lift
+                        #expect(hypot(offset.width, offset.height) <= radialDistance + 0.01)
+                        if lift > 0.99, index == 0 {
+                            #expect(offset.width <= 0.01)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func liftedFocusScaleStaysInsideSafeRect() {
+        var historyHeaderPortrait = portraitScreen()
+        historyHeaderPortrait.safeTop = 103
+        historyHeaderPortrait.topObstacle = 226
+        let screens = [portraitScreen(), historyHeaderPortrait, landscapeScreen()]
+        let slack: CGFloat = 0.5
+        for screen in screens {
+            for count in [5, 20] {
+                let place = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
+                let overflow = TicketStampBundleLayout.overflowAngle(
+                    count: count,
+                    placement: place,
+                    safeRect: screen.safeRect
+                )
+                for rotation in TicketStampBundleLayout.rotationOffsetsToCheck(overflowAngle: overflow) {
+                    for index in 0..<count {
+                        let focus = CGFloat(index)
+                        let lifted = TicketStampBundleLayout.liftedCardBounds(
+                            index: index,
+                            focus: focus,
+                            count: count,
+                            placement: place,
+                            rotationOffsetDegrees: rotation
+                        )
+                        #expect(contains(screen.safeRect, lifted, slack: slack))
+                    }
+                }
+            }
+        }
     }
 
     func stackRankKeepsNewerTicketsAboveOlderOnes() {
