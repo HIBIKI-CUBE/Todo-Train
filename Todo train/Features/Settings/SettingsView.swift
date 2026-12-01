@@ -200,10 +200,6 @@ struct SettingsView: View {
 
             if settings.developerToolsUnlocked {
                 Section {
-                    Toggle("接近を常に出す", isOn: Binding(
-                        get: { settings.forceApproachClearVisible },
-                        set: { settings.forceApproachClearVisible = $0 }
-                    ))
                     NavigationLink {
                         DeveloperForecastLogView()
                     } label: {
@@ -216,7 +212,7 @@ struct SettingsView: View {
                 } header: {
                     Text("開発者")
                 } footer: {
-                    Text("「接近を常に出す」はこのメニューを開いているあいだだけ盤を出し、遊んでも戻ってきたときの報酬は減りません。「予測の内部」は、切符を持ち上げたときのオンデバイス予測の記録です。")
+                    Text("「予測の内部」は、切符を持ち上げたときのオンデバイス予測の記録です。")
                 }
             }
         }
