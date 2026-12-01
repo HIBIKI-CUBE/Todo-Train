@@ -140,7 +140,7 @@ extension SessionManager: RideControlPerforming {
         case .ticketAlreadyClosed:
             "この切符は閉じています。"
         case .serviceAlreadyActive, .cannotEndServiceWhileRunning, .unresolvedPausedTickets,
-             .cannotDeleteOpenSession, .cannotReserveCurrentRide, .emptyTicketTitle:
+             .cannotDeleteOpenSession, .cannotReserveCurrentRide, .nextRideQueueFull, .emptyTicketTitle:
             "この操作はできません。"
         }
     }
