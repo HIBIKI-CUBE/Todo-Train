@@ -89,14 +89,6 @@ nonisolated enum PassengerChrome: Equatable, Sendable {
 
     var locksDriving: Bool { isFullScreen }
 
-    /// 申し出と乗車中は接近クリアランスより先。まもなく帯はまだ申し出ではない。
-    var blocksApproachClear: Bool {
-        switch self {
-        case .offer, .aboard, .arrived, .doorOpened: true
-        default: false
-        }
-    }
-
     var showsHubOffer: Bool {
         switch self {
         case .soon, .offer: true

@@ -256,6 +256,61 @@ struct SessionManagerNextRideTests {
         #expect(snap.reserved?.title == "先頭")
     }
 
+    @Test func clearNextRideReservationTicket_whileIdle_removesSecondAndPromotesThird() throws {
+        let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness(now: start)
+        try manager.startService()
+        let riding = try SessionManagerFixtures.makeTicket(context, title: "今")
+        let first = try SessionManagerFixtures.makeTicket(context, title: "先発")
+        let second = try SessionManagerFixtures.makeTicket(context, title: "次発")
+        let third = try SessionManagerFixtures.makeTicket(context, title: "次々発")
+        let outside = try SessionManagerFixtures.makeTicket(context, title: "列外")
+        try manager.board(ticket: riding)
+        try manager.reserveNextRide(ticket: first, via: .riding)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: second, via: .riding)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: third, via: .riding)
+        try manager.arrive()
+
+        #expect(manager.activeSession == nil)
+        #expect(manager.phase == .idle)
+
+        let tickBeforeClear = manager.companionSyncTick
+        try manager.clearNextRideReservation(ticket: second)
+
+        #expect(second.reservedAt == nil)
+        #expect(second.reservedFromRideId == nil)
+        #expect(second.reservedVia == nil)
+        #expect(manager.activeNextRideReservations().map(\.id) == [first.id, third.id])
+        #expect(manager.reservedNextTicket()?.id == first.id)
+        #expect(manager.companionSyncTick == tickBeforeClear + 1)
+
+        let tickBeforeNoOp = manager.companionSyncTick
+        try manager.clearNextRideReservation(ticket: outside)
+
+        #expect(outside.reservedAt == nil)
+        #expect(manager.activeNextRideReservations().map(\.id) == [first.id, third.id])
+        #expect(manager.companionSyncTick == tickBeforeNoOp)
+    }
+
+    @Test func departureBoardHelpers_formatMinutesReserveTitleAndAccessibilityLabel() {
+        #expect(HubDepartureBoard.estimateMinutes(for: 0) == 1)
+        #expect(HubDepartureBoard.estimateMinutes(for: 30) == 1)
+        #expect(HubDepartureBoard.estimateMinutes(for: 89) == 1)
+        #expect(HubDepartureBoard.estimateMinutes(for: 90) == 2)
+        #expect(HubDepartureBoard.estimateMinutes(for: 900) == 15)
+
+        #expect(HubDepartureBoard.reserveButtonTitle(count: 0) == "予約")
+        #expect(HubDepartureBoard.reserveButtonTitle(count: 1) == "予約 1/3")
+        #expect(HubDepartureBoard.reserveButtonTitle(count: 3) == "予約 3/3")
+        #expect(HubDepartureBoard.reserveButtonTitle(count: 4) == "予約 3/3")
+
+        #expect(
+            HubDepartureBoard.rowAccessibilityLabel(role: "先発", title: "議事録", minutes: 15)
+                == "先発 議事録 15分"
+        )
+    }
+
     private func insertBlock(_ context: ModelContext) -> TimetableBlock {
         let block = TimetableBlock(
             title: "週次",

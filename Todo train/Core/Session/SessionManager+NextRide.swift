@@ -135,6 +135,16 @@ extension SessionManager {
         try save()
     }
 
+    /// 指定した切符の予約を外す。乗車中でなくても動く。
+    func clearNextRideReservation(ticket: Ticket) throws {
+        guard activeNextRideReservations().contains(where: { $0.id == ticket.id }) else {
+            return
+        }
+        clearReservationFields(ticket)
+        bumpCompanionSync()
+        try save()
+    }
+
     func clearReservationFields(_ ticket: Ticket) {
         ticket.reservedAt = nil
         ticket.reservedFromRideId = nil

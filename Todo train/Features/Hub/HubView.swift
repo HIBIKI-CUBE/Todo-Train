@@ -128,7 +128,13 @@ struct HubView: View {
     /// Ticket lift does not hide chrome (toolbar(.hidden) mid-flight caused layout がくつき).
     /// Focus cover is the mode cut — no extra black wait on Hub.
 
+    private var departureReservations: [Ticket] {
+        _ = allTickets
+        return Array(sessionManager.activeNextRideReservations().prefix(SessionManager.nextRideQueueCapacity))
+    }
+
     var body: some View {
+        let reservations = departureReservations
         GeometryReader { geo in
             let split = TrainLayout.shouldSplitHub(
                 availableWidth: geo.size.width,
@@ -137,9 +143,9 @@ struct HubView: View {
             let pane = TrainLayout.hubServicePaneWidth(for: geo.size.width)
             Group {
                 if split {
-                    landscapeSplitHub(servicePaneWidth: pane)
+                    landscapeSplitHub(servicePaneWidth: pane, reservations: reservations)
                 } else {
-                    portraitHub
+                    portraitHub(reservations: reservations)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
@@ -314,12 +320,12 @@ struct HubView: View {
 
     // MARK: - Portrait
 
-    private var portraitHub: some View {
+    private func portraitHub(reservations: [Ticket]) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: TrainTheme.Space.lg) {
                 VStack(alignment: .leading, spacing: TrainTheme.Space.lg) {
                     arrivalGapBanner
-                    serviceBlock
+                    serviceBlock(reservations: reservations)
                     if !sessionManager.pausedSessions.isEmpty {
                         pausedBlock
                     }
@@ -338,12 +344,12 @@ struct HubView: View {
 
     // MARK: - Landscape split
 
-    private func landscapeSplitHub(servicePaneWidth: CGFloat) -> some View {
+    private func landscapeSplitHub(servicePaneWidth: CGFloat, reservations: [Ticket]) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: TrainTheme.Space.md) {
                     arrivalGapBanner
-                    serviceBlock
+                    serviceBlock(reservations: reservations)
                     if !sessionManager.pausedSessions.isEmpty {
                         pausedBlock
                     }
@@ -388,7 +394,7 @@ struct HubView: View {
         }
     }
 
-    private var serviceBlock: some View {
+    private func serviceBlock(reservations: [Ticket]) -> some View {
         VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
             Text("運行")
                 .font(.footnote.weight(.semibold))
@@ -406,19 +412,12 @@ struct HubView: View {
                 }
             )
             .padding(.horizontal, TrainTheme.Space.md)
-            ApproachClearOfferGate(
-                world: ApproachClearWorld(
-                    inService: sessionManager.isInService,
-                    dayEndPrompt: sessionManager.needsServiceDayEndPrompt,
-                    paused: !sessionManager.pausedSessions.isEmpty
-                        || sessionManager.pausedCountTowardLimit >= 1
-                ),
-                interactionsFrozen: isPresentingOnDeck || isFocusCoverPresented,
-                taskRunning: {
-                    guard let session = sessionManager.activeSession else { return false }
-                    return session.isOpen && !session.isPaused
-                }(),
-                passengerClaimsScreen: sessionManager.passengerChrome.blocksApproachClear
+            HubDepartureBoard(
+                reservations: reservations,
+                onRemoveReservation: { ticket in
+                    clearReservation(ticket)
+                },
+                onReserve: {}
             )
             .padding(.horizontal, TrainTheme.Space.md)
         }
@@ -747,6 +746,15 @@ struct HubView: View {
 
     private func requestEndService() {
         showServiceShutdownCover = true
+    }
+
+    private func clearReservation(_ ticket: Ticket) {
+        do {
+            try sessionManager.clearNextRideReservation(ticket: ticket)
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            showError = true
+        }
     }
 
     @ViewBuilder
