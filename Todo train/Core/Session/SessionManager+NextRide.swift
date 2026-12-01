@@ -87,17 +87,15 @@ extension SessionManager {
         now: Date? = nil
     ) throws {
         let now = now ?? clock.now
-        guard let ride = activeSession, ride.isOpen else {
-            throw SessionError.noActiveSession
-        }
+        let openRide = activeSession.flatMap { $0.isOpen ? $0 : nil }
         guard ticket.isOpen else {
             throw SessionError.ticketAlreadyClosed
         }
-        guard ticket.id != ride.ticket?.id else {
+        if let openRide, ticket.id == openRide.ticket?.id {
             throw SessionError.cannotReserveCurrentRide
         }
 
-        var queue = activeNextRideReservations()
+        let queue = activeNextRideReservations()
         let alreadyQueued = queue.contains { $0.id == ticket.id }
         if !bypassQueueCapacity, !alreadyQueued, queue.count >= Self.nextRideQueueCapacity {
             throw SessionError.nextRideQueueFull
@@ -117,7 +115,7 @@ extension SessionManager {
             ticket.reservedAt = reservedAt
         } else {
             ticket.reservedAt = reservedAt
-            ticket.reservedFromRideId = ride.id
+            ticket.reservedFromRideId = openRide?.id
             ticket.reservedVia = via
         }
         bumpCompanionSync()

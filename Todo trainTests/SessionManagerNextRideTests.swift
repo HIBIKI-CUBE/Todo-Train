@@ -70,16 +70,50 @@ struct SessionManagerNextRideTests {
         #expect(manager.reservedNextTicket() == nil)
     }
 
-    @Test func reserveNextRide_refusesWithoutARide() throws {
-        let (manager, context, _, _) = try SessionManagerFixtures.makeHarness()
+    @Test func reserveNextRide_allowsWithoutARide() throws {
+        let (manager, context, _, _) = try SessionManagerFixtures.makeHarness(now: start)
         try manager.startService()
         let ticket = try SessionManagerFixtures.makeTicket(context)
 
-        #expect(throws: SessionError.noActiveSession) {
-            try manager.reserveNextRide(ticket: ticket, via: .riding)
-        }
+        try manager.reserveNextRide(ticket: ticket, via: .hub)
+
+        #expect(manager.phase == .idle)
+        #expect(manager.activeSession == nil)
+        #expect(ticket.reservedAt == start)
+        #expect(ticket.reservedFromRideId == nil)
+        #expect(ticket.reservedVia == .hub)
+        #expect(manager.reservedNextTicket()?.id == ticket.id)
         #expect(throws: SessionError.noActiveSession) {
             try manager.clearNextRideReservation()
+        }
+    }
+
+    @Test func reserveNextRide_allowsBeforeServiceStarts_andEnforcesCapacity() throws {
+        let (manager, context, clock, _) = try SessionManagerFixtures.makeHarness(now: start)
+        #expect(!manager.isInService)
+        let a = try SessionManagerFixtures.makeTicket(context, title: "A")
+        let b = try SessionManagerFixtures.makeTicket(context, title: "B")
+        let c = try SessionManagerFixtures.makeTicket(context, title: "C")
+        let d = try SessionManagerFixtures.makeTicket(context, title: "D")
+        let closed = try SessionManagerFixtures.makeTicket(context, title: "閉")
+        closed.closedAt = start
+        try context.save()
+
+        try manager.reserveNextRide(ticket: a, via: .hub)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: b, via: .hub)
+        clock.advance(by: 1)
+        try manager.reserveNextRide(ticket: c, via: .hub)
+
+        #expect(a.reservedFromRideId == nil)
+        #expect(a.reservedVia == .hub)
+        #expect(manager.activeNextRideReservations().map(\.id) == [a.id, b.id, c.id])
+        #expect(throws: SessionError.nextRideQueueFull) {
+            try manager.reserveNextRide(ticket: d, via: .hub)
+        }
+        #expect(d.reservedAt == nil)
+        #expect(throws: SessionError.ticketAlreadyClosed) {
+            try manager.reserveNextRide(ticket: closed, via: .hub)
         }
     }
 

@@ -7,6 +7,8 @@ import SwiftUI
 
 struct HubDepartureBoard: View {
     let reservations: [Ticket]
+    var isReserving: Bool = false
+    var flattensBottomCorners: Bool = false
     let onRemoveReservation: (Ticket) -> Void
     let onReserve: () -> Void
 
@@ -17,6 +19,8 @@ struct HubDepartureBoard: View {
         static let boardBackground = Color(red: 0x14 / 255.0, green: 0x17 / 255.0, blue: 0x1E / 255.0)
         static let headerTitle = Color.white.opacity(0.40)
         static let reserveButtonFill = Color.white.opacity(0.12)
+        static let doneButtonFill = Color(red: 0xF4 / 255.0, green: 0xC4 / 255.0, blue: 0x30 / 255.0)
+        static let doneButtonInk = Color(red: 0x2B / 255.0, green: 0x2A / 255.0, blue: 0x26 / 255.0)
         static let rowSeparator = Color.white.opacity(0.06)
         static let roleActive = Color(red: 1.0, green: 0x9A / 255.0, blue: 0x2E / 255.0)
         static let headTitle = Color(red: 1.0, green: 0xC6 / 255.0, blue: 0x3D / 255.0)
@@ -53,6 +57,7 @@ struct HubDepartureBoard: View {
     }
 
     var body: some View {
+        let bottomRadius = flattensBottomCorners ? 0 : Layout.cornerRadius
         VStack(alignment: .leading, spacing: 0) {
             headerRow
             rowsBoard
@@ -60,7 +65,13 @@ struct HubDepartureBoard: View {
         .padding(Layout.innerInsets)
         .background(
             Palette.boardBackground,
-            in: RoundedRectangle(cornerRadius: Layout.cornerRadius, style: .continuous)
+            in: UnevenRoundedRectangle(
+                topLeadingRadius: Layout.cornerRadius,
+                bottomLeadingRadius: bottomRadius,
+                bottomTrailingRadius: bottomRadius,
+                topTrailingRadius: Layout.cornerRadius,
+                style: .continuous
+            )
         )
         .onChange(of: visibleTicketIDs) { _, ids in
             if let armedTicketID, !ids.contains(armedTicketID) {
@@ -84,24 +95,26 @@ struct HubDepartureBoard: View {
 
             Button(action: onReserve) {
                 HStack(spacing: 5) {
-                    Image(systemName: "bookmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 11, height: 13)
-                        .accessibilityHidden(true)
-                    Text(Self.reserveButtonTitle(count: reservations.count))
+                    if !isReserving {
+                        Image(systemName: "bookmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 11, height: 13)
+                            .accessibilityHidden(true)
+                    }
+                    Text(isReserving ? "完了" : Self.reserveButtonTitle(count: reservations.count))
                         .font(.system(size: 14, weight: .semibold))
                         .monospacedDigit()
                 }
-                .foregroundStyle(Palette.buttonInk)
+                .foregroundStyle(isReserving ? Palette.doneButtonInk : Palette.buttonInk)
                 .padding(.horizontal, 12)
                 .frame(height: Layout.reserveButtonHeight)
                 .background(
-                    Palette.reserveButtonFill,
+                    isReserving ? Palette.doneButtonFill : Palette.reserveButtonFill,
                     in: RoundedRectangle(cornerRadius: Layout.reserveButtonRadius, style: .continuous)
                 )
             }
             .buttonStyle(.plain)
-            .accessibilityHint("予約を置く画面を開きます。")
+            .accessibilityHint(isReserving ? "予約モードを閉じます。" : "予約を置く画面を開きます。")
         }
         .frame(minHeight: Layout.headerMinHeight)
     }

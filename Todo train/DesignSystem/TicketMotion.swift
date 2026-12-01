@@ -50,8 +50,24 @@ struct TicketDeckFrameKey: PreferenceKey {
     }
 }
 
+struct DepartureBoardFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .null
+
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if !next.isNull {
+            value = next
+        }
+    }
+}
+
 /// Latest deck slots. Class mutation does not invalidate Hub during scroll.
 final class HubSlotFrameCache {
+    var deckFrame: CGRect = .null
     var frames: [UUID: CGRect] = [:]
+}
+
+final class HubRectCache {
+    var rect: CGRect = .null
 }
 
