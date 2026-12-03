@@ -8,15 +8,15 @@ import SwiftUI
 import TodoTrainTicketUI
 
 enum ReservationMotion {
-    /// 回転して並ぶ・並びから積み重ねへ（k420 c40）
-    static let rotateToFlow = Animation.spring(response: 0.31, dampingFraction: 0.98)
+    /// 予約モードの出入りで動かすものすべてに使う唯一のばね（掲示板・投入口・切符の回転・上のバー・下のタブ）。
+    static let toggle = Animation.spring(response: 0.36, dampingFraction: 0.98)
     /// 横のスナップ（k300 c34）
     static let horizontalSnap = Animation.spring(response: 0.36, dampingFraction: 0.98)
     static let horizontalSnapSpring = Spring(response: 0.36, dampingRatio: 0.98)
     /// 持ち上げの影と拡大（k600 c44）
     static let liftEmphasis = Animation.spring(response: 0.26, dampingFraction: 0.90)
     /// 掲示板まわりの出入り（投入口・上のバー・下のタブ、k300 c34）
-    static let chrome = Animation.spring(response: 0.36, dampingFraction: 0.98)
+    static let chrome = toggle
     static let chromeDuration: TimeInterval = 0.36
     static let chromeBounce: CGFloat = 0.02
     /// 持ち上げを離して帰るとき（TrainTheme.Motion.spring 相当、速度引き継ぎ用）

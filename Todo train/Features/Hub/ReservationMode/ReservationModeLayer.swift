@@ -65,6 +65,10 @@ final class ReservationFlowModel {
         var startTime: CFTimeInterval
     }
 
+    init(tickets: [Ticket] = []) {
+        flowTickets = tickets
+    }
+
     deinit {
         fullNoticeTask?.cancel()
         displayLink?.invalidate()
@@ -614,10 +618,46 @@ struct ReservationModeLayer: View {
     let onReserveTicket: (Ticket) -> ReservationFlowModel.ReserveAttemptResult
     let onRemoveReservation: (Ticket) -> [Ticket]
 
-    @State private var model = ReservationFlowModel()
-    @State private var isChromeExpanded = false
-    @State private var isFlowExpanded = false
-    @State private var measuredBoardHeight: CGFloat = 0
+    @State private var model: ReservationFlowModel
+    @State private var measuredBoardHeight: CGFloat
+
+    init(
+        isReserving: Bool,
+        stackTickets: [Ticket],
+        reservations: [Ticket],
+        boardFrameInCanvas: CGRect,
+        ticketSlotFramesInCanvas: [UUID: CGRect],
+        deckContainerWidth: CGFloat,
+        topBarTopInWindow: CGFloat,
+        occupancyMarks: [TimetableOccupancyMark],
+        onToggleReserve: @escaping () -> Void,
+        onReserveTicket: @escaping (Ticket) -> ReservationFlowModel.ReserveAttemptResult,
+        onRemoveReservation: @escaping (Ticket) -> [Ticket]
+    ) {
+        self.isReserving = isReserving
+        self.stackTickets = stackTickets
+        self.reservations = reservations
+        self.boardFrameInCanvas = boardFrameInCanvas
+        self.ticketSlotFramesInCanvas = ticketSlotFramesInCanvas
+        self.deckContainerWidth = deckContainerWidth
+        self.topBarTopInWindow = topBarTopInWindow
+        self.occupancyMarks = occupancyMarks
+        self.onToggleReserve = onToggleReserve
+        self.onReserveTicket = onReserveTicket
+        self.onRemoveReservation = onRemoveReservation
+        // 最初の 1 フレームから切符を並べる。onAppear で後から差すと、初回だけ状態の変化が描画に乗らない。
+        _model = State(initialValue: ReservationFlowModel(tickets: stackTickets))
+        // 掲示板の高さは本物の掲示板の枠から始める。あとから測り直して投入口の位置が動くのを避ける。
+        let startHeight: CGFloat = (!boardFrameInCanvas.isNull && boardFrameInCanvas.height > 1)
+            ? boardFrameInCanvas.height
+            : 0
+        _measuredBoardHeight = State(initialValue: startHeight)
+    }
+
+    /// 掲示板・投入口・上のバー・ヒントの出入り。`isReserving` 1 つから導く。
+    private var isChromeExpanded: Bool { isReserving }
+    /// 切符の回転・横一列・並びの位置。`isReserving` 1 つから導く。
+    private var isFlowExpanded: Bool { isReserving }
 
     private var displayedReservations: [Ticket] {
         reservations.filter { !model.pendingBoardRevealIDs.contains($0.id) }
@@ -728,17 +768,9 @@ struct ReservationModeLayer: View {
                 }
             }
             .frame(width: overlaySize.width, height: overlaySize.height, alignment: .topLeading)
+            .animation(ReservationMotion.toggle, value: isReserving)
             .onAppear {
                 model.updateGeometry(slitCenterY: slitCenterY, flowCenterY: flowCenterY)
-                model.prepareForEntry(tickets: stackTickets)
-                if isReserving {
-                    withAnimation(ReservationMotion.chrome) {
-                        isChromeExpanded = true
-                    }
-                    withAnimation(ReservationMotion.rotateToFlow) {
-                        isFlowExpanded = true
-                    }
-                }
             }
             .onChange(of: slitCenterY) { _, nextSlit in
                 model.updateGeometry(slitCenterY: nextSlit, flowCenterY: flowCenterY)
@@ -748,20 +780,9 @@ struct ReservationModeLayer: View {
             }
             .onChange(of: isReserving) { _, reserving in
                 if reserving {
-                    withAnimation(ReservationMotion.chrome) {
-                        isChromeExpanded = true
-                    }
-                    withAnimation(ReservationMotion.rotateToFlow) {
-                        isFlowExpanded = true
-                    }
+                    model.prepareForEntry(tickets: stackTickets)
                 } else {
                     model.prepareForExit(latestTickets: stackTickets)
-                    withAnimation(ReservationMotion.chrome) {
-                        isChromeExpanded = false
-                    }
-                    withAnimation(ReservationMotion.rotateToFlow) {
-                        isFlowExpanded = false
-                    }
                 }
             }
             .onChange(of: stackTickets.map(\.id)) { _, _ in

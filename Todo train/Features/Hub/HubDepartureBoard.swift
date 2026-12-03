@@ -94,18 +94,25 @@ struct HubDepartureBoard: View {
             Spacer(minLength: 8)
 
             Button(action: onReserve) {
-                HStack(spacing: 5) {
-                    if !isReserving {
+                // 2 つの表示を常に重ねて不透明度だけで切り替える。幅が変わらないので掲示板の中で寸法が跳ばない。
+                ZStack {
+                    HStack(spacing: 5) {
                         Image(systemName: "bookmark")
                             .font(.system(size: 12, weight: .semibold))
                             .frame(width: 11, height: 13)
                             .accessibilityHidden(true)
+                        Text(Self.reserveButtonTitle(count: reservations.count))
+                            .font(.system(size: 14, weight: .semibold))
+                            .monospacedDigit()
                     }
-                    Text(isReserving ? "完了" : Self.reserveButtonTitle(count: reservations.count))
+                    .foregroundStyle(Palette.buttonInk)
+                    .opacity(isReserving ? 0 : 1)
+
+                    Text("完了")
                         .font(.system(size: 14, weight: .semibold))
-                        .monospacedDigit()
+                        .foregroundStyle(Palette.doneButtonInk)
+                        .opacity(isReserving ? 1 : 0)
                 }
-                .foregroundStyle(isReserving ? Palette.doneButtonInk : Palette.buttonInk)
                 .padding(.horizontal, 12)
                 .frame(height: Layout.reserveButtonHeight)
                 .background(
@@ -114,6 +121,7 @@ struct HubDepartureBoard: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(isReserving ? "完了" : Self.reserveButtonTitle(count: reservations.count))
             .accessibilityHint(isReserving ? "予約モードを閉じます。" : "予約を置く画面を開きます。")
         }
         .frame(minHeight: Layout.headerMinHeight)

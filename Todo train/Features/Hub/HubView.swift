@@ -39,6 +39,7 @@ struct HubView: View {
     @State private var isReserving = false
     @State private var isReservationLayerMounted = false
     @State private var reservationExitTask: Task<Void, Never>?
+    @State private var reservationEnterTask: Task<Void, Never>?
     @State private var reservationBoardFrame: CGRect = .null
     @State private var reservationDeckWidth: CGFloat = 0
     @State private var topBarTopInWindow: CGFloat = 54
@@ -792,6 +793,8 @@ struct HubView: View {
     }
 
     private func toggleReservationMode() {
+        // 層を置いてから開く合間の押下は無視する。
+        guard reservationEnterTask == nil else { return }
         if isReserving {
             exitReservationMode()
         } else {
@@ -799,6 +802,9 @@ struct HubView: View {
         }
     }
 
+    /// 1) 閉じた姿のまま層を置く（本物の掲示板と切符と同じ位置で、見た目は変わらない）。
+    /// 2) 1 フレーム描いたあとで `isReserving` を 1 回だけ反転する。反転は 1 つのばねで全要素に伝わる。
+    /// 層を置くのと反転を同じ更新に入れると、新しく出た View は変化前の姿を持たないので動かない。
     private func enterReservationMode() {
         reservationExitTask?.cancel()
         reservationExitTask = nil
@@ -820,7 +826,17 @@ struct HubView: View {
             reservationDeckWidth = slotFrameCache.deckFrame.width
             isReservationLayerMounted = true
         }
-        isReserving = true
+        reservationEnterTask?.cancel()
+        reservationEnterTask = Task { @MainActor in
+            // 層が最初の 1 フレームを描くまで待つ（60Hz で 2 フレーム強）。
+            try? await Task.sleep(for: .milliseconds(40))
+            guard !Task.isCancelled else { return }
+            reservationEnterTask = nil
+            guard isReservationLayerMounted else { return }
+            withAnimation(ReservationMotion.toggle) {
+                isReserving = true
+            }
+        }
     }
 
     private func exitReservationMode() {
@@ -829,9 +845,12 @@ struct HubView: View {
         ticketSlotFrames = recomputedSlotFrames()
         reservationBoardFrame = boardFrameCache.rect
         reservationDeckWidth = slotFrameCache.deckFrame.width
-        isReserving = false
+        withAnimation(ReservationMotion.toggle) {
+            isReserving = false
+        }
         reservationExitTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(380))
+            // ばね（response 0.36）が収まってから層を外す。
+            try? await Task.sleep(for: .milliseconds(520))
             guard !Task.isCancelled, !isReserving else { return }
             var instant = Transaction()
             instant.animation = nil
@@ -845,6 +864,8 @@ struct HubView: View {
         guard isReserving || isReservationLayerMounted else { return }
         reservationExitTask?.cancel()
         reservationExitTask = nil
+        reservationEnterTask?.cancel()
+        reservationEnterTask = nil
         var instant = Transaction()
         instant.animation = nil
         withTransaction(instant) {
