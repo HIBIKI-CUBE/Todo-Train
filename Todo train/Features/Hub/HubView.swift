@@ -44,6 +44,8 @@ struct HubView: View {
     @State private var reservationDeckWidth: CGFloat = 0
     @State private var topBarTopInWindow: CGFloat = 54
     @State private var reservationOccupancyMarks: [TimetableOccupancyMark] = []
+    /// 予約中も「運行」段の高さを保つ。0 のままならまだ測っていない。
+    @State private var serviceHeaderHeight: CGFloat = 0
     @State private var lastWarmedBand: WorkHourBand?
     @State private var forecastWarm: Task<Void, Never>?
 
@@ -156,31 +158,34 @@ struct HubView: View {
 
     var body: some View {
         let reservations = departureReservations
-        GeometryReader { geo in
-            let split = TrainLayout.shouldSplitHub(
-                availableWidth: geo.size.width,
-                compactHeight: isCompactHeight
-            )
-            let pane = TrainLayout.hubServicePaneWidth(for: geo.size.width)
-            Group {
-                if split {
-                    landscapeSplitHub(servicePaneWidth: pane, reservations: reservations)
-                } else {
-                    portraitHub(reservations: reservations)
+        // 予約層を GeometryReader の overlay に直接置くと、層の ignoresSafeArea が
+        // 親の安全領域まで広げ、運行段がナビの下へ潜って掲示板の枠が上へ飛ぶ。
+        // 層は同じ寸法の ZStack の兄弟にして、ハブ本体の安全領域は動かさない。
+        ZStack {
+            GeometryReader { geo in
+                let split = TrainLayout.shouldSplitHub(
+                    availableWidth: geo.size.width,
+                    compactHeight: isCompactHeight
+                )
+                let pane = TrainLayout.hubServicePaneWidth(for: geo.size.width)
+                Group {
+                    if split {
+                        landscapeSplitHub(servicePaneWidth: pane, reservations: reservations)
+                    } else {
+                        portraitHub(reservations: reservations)
+                    }
                 }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .coordinateSpace(.named(HubTicketCanvas.spaceName))
-        .background {
-            ReservationChromeBridge(isReserving: isReserving) { topY in
-                topBarTopInWindow = topY
+            .coordinateSpace(.named(HubTicketCanvas.spaceName))
+            .background {
+                ReservationChromeBridge(isReserving: isReserving) { topY in
+                    topBarTopInWindow = topY
+                }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
             }
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-        }
-        .overlay {
+
             if isReservationLayerMounted {
                 ReservationModeLayer(
                     isReserving: isReserving,
@@ -204,6 +209,7 @@ struct HubView: View {
                 )
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -487,7 +493,19 @@ struct HubView: View {
             }
             .opacity(isReserving ? 0 : 1)
             .allowsHitTesting(!isReserving)
-            .animation(ReservationMotion.chrome, value: isReserving)
+            .accessibilityHidden(isReserving)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                if !isReserving, height > 1, abs(serviceHeaderHeight - height) > 0.5 {
+                    serviceHeaderHeight = height
+                }
+            }
+            .frame(
+                height: isReserving && serviceHeaderHeight > 1 ? serviceHeaderHeight : nil,
+                alignment: .top
+            )
+            .animation(ReservationMotion.toggle, value: isReserving)
 
             HubDepartureBoard(
                 reservations: reservations,
@@ -509,7 +527,8 @@ struct HubView: View {
                 }
             }
             .onPreferenceChange(DepartureBoardFrameKey.self) { frame in
-                if !frame.isNull {
+                // 予約層があるあいだは枠を固定する。親のレイアウトが動いても複製の起点がずれない。
+                if !frame.isNull, !isReservationLayerMounted {
                     boardFrameCache.rect = frame
                 }
             }
