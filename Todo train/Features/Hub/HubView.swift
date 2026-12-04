@@ -967,7 +967,8 @@ struct HubView: View {
         proceedBoard(ticket)
     }
 
-    /// 掲示板の発車。先発の切符が出てきて右へ飛び、飛び終えたところで乗車を始める。
+    /// 掲示板の発車。先発の切符が出てきて右へ飛ぶ。
+    /// 飛び始めた時点で乗車を始める（スワイプの proceedBoard と同じ）。
     private func departFromBoard() {
         guard hubDeparture == nil,
               canBoardGenerally,
@@ -979,14 +980,14 @@ struct HubView: View {
         hubDeparture = HubDeparture(ticketID: ticketID, startedAt: Date())
         hubDepartureTask?.cancel()
         hubDepartureTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(HubDepartTimeline.end))
+            try? await Task.sleep(for: .seconds(HubDepartTimeline.fly))
             guard !Task.isCancelled, hubDeparture?.ticketID == ticketID else { return }
-            // 飛んでいるあいだに予約が変わったら、乗車は始めない。
+            // 現れてから飛ぶまでのあいだに予約が変わったら、乗車は始めない。
             guard let head = sessionManager.reservedNextTicket(), head.id == ticketID else {
                 hubDeparture = nil
                 return
             }
-            // 飛んだ切符をズームの起点にする（HubDepartTicketFly が持つ）。
+            // スワイプの proceedBoard と同じく、飛ぶ切符をズームの起点にして乗車を始める。
             ticketMotion.zoomSourceID = head.id
             do {
                 try sessionManager.board(ticket: head)

@@ -6,6 +6,7 @@
 //  輪の当たりと同じ波（DepartChevronWave）の位相で動くので、先発は輪と同時に点く。
 //
 
+import CoreGraphics
 import Foundation
 
 /// 先発の明滅。案 8。
@@ -73,9 +74,13 @@ enum HubDepartTimeline {
     static let take: TimeInterval = 0.10
     static let emerge: TimeInterval = 0.10
     static let emergeDuration: TimeInterval = 0.26
-    /// きっぷが右へ飛ぶ。
-    static let fly: TimeInterval = 0.42
-    static let flyDuration: TimeInterval = 0.36
+    /// きっぷが右へ飛ぶ。現れ終わった時点から。
+    /// 時間と勢いは Mac のいまやる発車（ImaYaruFlight.exitMs / exitPower）と同じ。
+    static var fly: TimeInterval { emerge + emergeDuration }
+    static let flyDuration: TimeInterval = 0.28
+    static let flyPower: Double = 3
+    /// 画面の右端を越える余白。いまやるの発車と同じ。
+    static let flyEdge: CGFloat = 16
     /// 行が 1 段上がる。4 回に分けて送る。
     static let roll: TimeInterval = 0.50
     static let rollStep: TimeInterval = 0.032
@@ -124,7 +129,7 @@ enum HubDepartTimeline {
         return min(rollSteps, Int(((elapsed - roll) / rollStep).rounded(.down)) + 1)
     }
 
-    /// きっぷの位置。掲示板の左上を原点にした中心・倍率・回転・不透明度。
+    /// きっぷの位置。ハブ全体の座標での中心・倍率・回転・不透明度。
     struct TicketPose: Equatable {
         var center: CGPoint
         var scale: CGFloat
@@ -134,31 +139,32 @@ enum HubDepartTimeline {
 
     static func ticketPose(
         at elapsed: TimeInterval,
-        boardWidth: CGFloat,
+        boardFrame: CGRect,
+        canvasWidth: CGFloat,
         headRowY: CGFloat,
         windowCenterY: CGFloat,
         cardWidth: CGFloat
     ) -> TicketPose? {
         guard elapsed >= emerge, cardWidth > 0 else { return nil }
-        let finalScale = min(0.82, (boardWidth - 8) / cardWidth)
+        let finalScale: CGFloat = 1
         let startScale: CGFloat = 0.2
         let u = clamp01((elapsed - emerge) / emergeDuration)
         let eased = 1 - pow(1 - u, 3)
         let scale = startScale + (finalScale - startScale) * CGFloat(eased)
-        var x = boardWidth / 2
-        var y = headRowY + (windowCenterY - headRowY) * CGFloat(eased)
-        var rotation = 0.0
+        let settledX = boardFrame.midX
+        let settledY = boardFrame.minY + headRowY + (windowCenterY - headRowY) * CGFloat(eased)
+        var x = settledX
         if elapsed >= fly {
+            // 高さを変えず、加速しながら画面の右の外まで進む。
             let f = clamp01((elapsed - fly) / flyDuration)
-            let g = pow(f, 2.1)
-            x += CGFloat(g) * (boardWidth * 0.5 + cardWidth * finalScale * 0.62 + 40)
-            y -= CGFloat(g) * 16
-            rotation = g * 7
+            let g = pow(f, flyPower)
+            let destinationX = canvasWidth + cardWidth * scale / 2 + flyEdge
+            x = settledX + CGFloat(g) * (destinationX - settledX)
         }
         return TicketPose(
-            center: CGPoint(x: x, y: y),
+            center: CGPoint(x: x, y: settledY),
             scale: scale,
-            rotationDegrees: rotation,
+            rotationDegrees: 0,
             opacity: min(1, u * 3.2)
         )
     }

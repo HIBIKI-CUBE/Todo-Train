@@ -73,21 +73,54 @@ struct HubDepartTimelineTests {
     }
 
     @Test func ticket_emergesThenFliesRight() {
+        let board = CGRect(x: 20, y: 10, width: 361, height: 230)
+        let canvas: CGFloat = 400
         let none = HubDepartTimeline.ticketPose(
-            at: 0.05, boardWidth: 361, headRowY: 60, windowCenterY: 105, cardWidth: 361
+            at: 0.05,
+            boardFrame: board,
+            canvasWidth: canvas,
+            headRowY: 60,
+            windowCenterY: 105,
+            cardWidth: 361
         )
         #expect(none == nil)
         let held = HubDepartTimeline.ticketPose(
-            at: 0.40, boardWidth: 361, headRowY: 60, windowCenterY: 105, cardWidth: 361
+            at: HubDepartTimeline.fly,
+            boardFrame: board,
+            canvasWidth: canvas,
+            headRowY: 60,
+            windowCenterY: 105,
+            cardWidth: 361
+        )
+        let mid = HubDepartTimeline.ticketPose(
+            at: HubDepartTimeline.fly + HubDepartTimeline.flyDuration / 2,
+            boardFrame: board,
+            canvasWidth: canvas,
+            headRowY: 60,
+            windowCenterY: 105,
+            cardWidth: 361
         )
         let gone = HubDepartTimeline.ticketPose(
-            at: 0.80, boardWidth: 361, headRowY: 60, windowCenterY: 105, cardWidth: 361
+            at: HubDepartTimeline.fly + HubDepartTimeline.flyDuration,
+            boardFrame: board,
+            canvasWidth: canvas,
+            headRowY: 60,
+            windowCenterY: 105,
+            cardWidth: 361
         )
-        #expect(held != nil && gone != nil)
-        if let held, let gone {
-            #expect(abs(held.center.x - 180.5) < 0.01)
-            #expect(gone.center.x > 361 + 361 * gone.scale / 2)
-            #expect(gone.rotationDegrees > 6.9)
+        #expect(held != nil && mid != nil && gone != nil)
+        if let held, let mid, let gone {
+            #expect(abs(held.center.x - board.midX) < 0.01)
+            #expect(abs(held.center.y - (board.minY + 105)) < 0.01)
+            #expect(held.rotationDegrees == 0)
+            #expect(gone.rotationDegrees == 0)
+            #expect(abs(gone.center.y - held.center.y) < 0.01)
+            #expect(abs(mid.center.y - held.center.y) < 0.01)
+            #expect(gone.center.x >= canvas + 361 / 2)
+            #expect(mid.center.x > held.center.x)
+            #expect(gone.center.x > mid.center.x)
+            // 勢いは後半ほど大きい（3 乗の加速）。
+            #expect((gone.center.x - mid.center.x) > (mid.center.x - held.center.x))
         }
     }
 }
