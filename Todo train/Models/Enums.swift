@@ -116,6 +116,7 @@ enum ReservationVia: String, Codable, Sendable, Equatable {
     case boarding
     case riding
     case arrivalScreen
+    case hub
 }
 
 /// 検札印で締めた行き先。検札は発車ではない。

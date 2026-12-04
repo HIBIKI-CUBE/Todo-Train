@@ -1,0 +1,11 @@
+JF Dot jiskan16s (kanji subset)
+
+This file is a subset of "JF Dot jiskan16s" (自家製ドットフォント, Version 1.00.20150524).
+It keeps only the full-width kanji that DotGothic16 does not have
+(JIS X 0213 levels 3 and 4). The half-width part (Shinonome) is not included.
+
+The full-width part of jiskan16 is in the public domain
+(電子情報技術産業協会 / 安岡孝一 / 今村俊幸 / 花高信哉).
+The converted TrueType font is distributed as 自家製ドットフォント (JF Dot fonts).
+
+THIS FONT IS PROVIDED "AS IS" WITHOUT WARRANTY OF ANY KIND.

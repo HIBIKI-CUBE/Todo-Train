@@ -198,6 +198,16 @@ struct SettingsView: View {
                 Text("画面を向けた Mac だけが読めます。識別子が Mac 側と同じなら同じペアで、解除はどちらからでもできます。")
             }
 
+            Section {
+                NavigationLink {
+                    FontLicensesView()
+                } label: {
+                    Text("フォント")
+                }
+            } footer: {
+                Text("掲示板の字に使っているフォントと、そのライセンスです。")
+            }
+
             if settings.developerToolsUnlocked {
                 Section {
                     NavigationLink {
