@@ -1,0 +1,229 @@
+//
+//  HubDotBoardTests.swift
+//  Todo trainTests
+//
+
+import CoreGraphics
+import Foundation
+import Testing
+@testable import Todo_train
+
+@MainActor
+struct HubHeadBlinkTests {
+    @Test func offWindow_isJustBeforeTheRingHit() {
+        #expect(abs(HubHeadBlink.offStart - 0.469) < 0.000_5)
+        #expect(abs(HubHeadBlink.offEnd - 0.559) < 0.000_5)
+        #expect(HubHeadBlink.offEnd == DepartChevronWave.sweep)
+        #expect(HubHeadBlink.offDuration == DepartChevronWave.hitHold)
+    }
+
+    @Test func lit_offOnlyBeforeTheHit_andOnWithTheRing() {
+        #expect(HubHeadBlink.isLit(phase: 0))
+        #expect(HubHeadBlink.isLit(phase: 0.40))
+        #expect(!HubHeadBlink.isLit(phase: 0.47))
+        #expect(!HubHeadBlink.isLit(phase: 0.55))
+        // 輪が点く瞬間に点き、休みのあいだも点いている。
+        #expect(HubHeadBlink.isLit(phase: 0.559))
+        #expect(DepartChevronWave.sample(elapsed: 0.559).columnHit)
+        #expect(HubHeadBlink.isLit(phase: 0.60))
+        #expect(HubHeadBlink.isLit(phase: 1.10))
+    }
+
+    @Test func level_staysLitWhenEmptyOrDeparting() {
+        let off = Date(timeIntervalSince: .distantPast, offset: 0.50)
+        #expect(HubHeadBlink.level(at: off, hasHead: true, departing: false) == HubHeadBlink.unlitLevel)
+        #expect(HubHeadBlink.level(at: off, hasHead: false, departing: false) == 1)
+        #expect(HubHeadBlink.level(at: off, hasHead: true, departing: true) == 1)
+    }
+
+    @Test func nextEdge_togglesTheHead() {
+        var date = Date(timeIntervalSince: .distantPast, offset: 0.10)
+        var states: [Bool] = []
+        for _ in 0..<4 {
+            date = HubHeadBlink.nextEdge(after: date)
+            states.append(HubHeadBlink.isLit(at: date))
+        }
+        #expect(states == [false, true, false, true])
+    }
+
+    @Test func defaultScope_isTheLabel() {
+        #expect(HubHeadBlink.scope == .label)
+    }
+}
+
+@MainActor
+struct HubDepartTimelineTests {
+    @Test func steps_followTheOpeningPanel() {
+        #expect(HubDepartTimeline.barStage(at: 0) == 1)
+        #expect(HubDepartTimeline.barStage(at: 0.030) == 2)
+        #expect(HubDepartTimeline.barStage(at: 0.050) == 3)
+        #expect(!HubDepartTimeline.markLit(at: 0.060))
+        #expect(HubDepartTimeline.markLit(at: 0.070))
+        #expect(HubDepartTimeline.chevronFill(at: 0.05) == 0)
+        #expect(HubDepartTimeline.chevronFill(at: HubDepartTimeline.end) == 10)
+        #expect(HubDepartTimeline.columnLit(at: HubDepartTimeline.columnOn))
+        #expect(!HubDepartTimeline.columnLit(at: HubDepartTimeline.columnOn + 0.2))
+    }
+
+    @Test func roll_movesOneRowInFourSteps() {
+        #expect(HubDepartTimeline.rollStage(at: 0.49) == 0)
+        #expect(HubDepartTimeline.rollStage(at: 0.50) == 1)
+        #expect(HubDepartTimeline.rollStage(at: 0.54) == 2)
+        #expect(HubDepartTimeline.rollStage(at: 0.80) == 4)
+    }
+
+    @Test func ticket_emergesThenFliesRight() {
+        let none = HubDepartTimeline.ticketPose(
+            at: 0.05, boardWidth: 361, headRowY: 60, windowCenterY: 105, cardWidth: 361
+        )
+        #expect(none == nil)
+        let held = HubDepartTimeline.ticketPose(
+            at: 0.40, boardWidth: 361, headRowY: 60, windowCenterY: 105, cardWidth: 361
+        )
+        let gone = HubDepartTimeline.ticketPose(
+            at: 0.80, boardWidth: 361, headRowY: 60, windowCenterY: 105, cardWidth: 361
+        )
+        #expect(held != nil && gone != nil)
+        if let held, let gone {
+            #expect(abs(held.center.x - 180.5) < 0.01)
+            #expect(gone.center.x > 361 + 361 * gone.scale / 2)
+            #expect(gone.rotationDegrees > 6.9)
+        }
+    }
+}
+
+@MainActor
+struct DotGlyphBookTests {
+    let book = DotGlyphBook()
+
+    @Test func bundledFonts_load() {
+        #expect(book.hasDotGothic)
+        #expect(book.hasJiskan)
+    }
+
+    @Test func sources_fallInOrder() {
+        #expect(book.source(for: "議") == .dotGothic)
+        #expect(book.source(for: "A") == .dotGothic)
+        // DotGothic16 に無い第 3 水準。
+        #expect(book.source(for: "﨑") == .jiskanKanji)
+        #expect(book.source(for: "🚃") == .system)
+    }
+
+    @Test func dotGothic_landsOnTheGrid() {
+        #expect(book.glyph(for: "議").rows == [
+            0x0090, 0x7BFC, 0x0040, 0x01F8, 0xF840, 0x07FE, 0x78A8, 0x03A4,
+            0x7890, 0x03FE, 0x7890, 0x48D4, 0x4B88, 0x789A, 0x4366, 0x0000,
+        ])
+        #expect(book.glyph(for: "一").rows == [
+            0, 0, 0, 0, 0, 0, 0, 0xFFFE, 0, 0, 0, 0, 0, 0, 0, 0,
+        ])
+        let latin = book.glyph(for: "A")
+        #expect(latin.width == 8)
+        #expect(latin.rows == [
+            0x00, 0x10, 0x10, 0x10, 0x28, 0x28, 0x28, 0x44,
+            0x44, 0x44, 0x7C, 0x82, 0x82, 0x82, 0x00, 0x00,
+        ])
+    }
+
+    @Test func jiskan_landsOnTheGrid() {
+        #expect(book.glyph(for: "﨑").rows == [
+            0x2020, 0x2020, 0x23FE, 0x2104, 0xA90C, 0xA988, 0xA888, 0xAFFF,
+            0xA804, 0xA9E4, 0xA924, 0xF924, 0x0124, 0x01E4, 0x0004, 0x001C,
+        ])
+    }
+
+    @Test func system_isBinarizedIntoTheCell() {
+        let glyph = book.glyph(for: "🚃")
+        #expect(glyph.width == DotGlyphBook.size)
+        #expect(glyph.litCount > 20)
+    }
+
+    @Test func roleGlyphs_areTheBoldDots() {
+        #expect(book.roleGlyph(for: "先") == DotRoleGlyphs.bold["先"])
+        #expect(book.roleGlyph(for: "議") == book.glyph(for: "議"))
+    }
+}
+
+@MainActor
+struct HubDotBoardComposerTests {
+    let cache = HubDotBoardComposer.SpriteCache(book: DotGlyphBook())
+
+    private var geometry: HubDotBoardGeometry {
+        HubDotBoardGeometry(size: CGSize(width: 355, height: HubDotBoardGeometry.windowHeight), scale: 3)!
+    }
+
+    private func items(_ count: Int) -> [HubDotBoardComposer.Item] {
+        (0..<count).map { _ in HubDotBoardComposer.Item(id: UUID(), title: "議事録まとめ", minutes: 15) }
+    }
+
+    @Test func geometry_matchesTheMock() {
+        let geometry = self.geometry
+        #expect(geometry.pitchPixels == 4)
+        #expect(geometry.rows == 102)
+        #expect(geometry.rowDots == 34)
+        #expect(geometry.pad == 7)
+    }
+
+    /// 札の範囲の明るさの和。
+    private func labelSum(_ frame: HubDotBoardFrame) -> Float {
+        let geometry = self.geometry
+        var sum: Float = 0
+        for row in geometry.topMargin..<(geometry.topMargin + geometry.rowDots) {
+            for column in 0..<(geometry.pad + 40) {
+                sum += frame.level(row: row, column: column)
+            }
+        }
+        return sum
+    }
+
+    private func titleSum(_ frame: HubDotBoardFrame) -> Float {
+        let geometry = self.geometry
+        let start = HubDotBoardComposer.titleStart(geometry: geometry, cache: cache)
+        var sum: Float = 0
+        for row in geometry.topMargin..<(geometry.topMargin + geometry.rowDots) {
+            for column in start..<geometry.columns {
+                sum += frame.level(row: row, column: column)
+            }
+        }
+        return sum
+    }
+
+    @Test func headBlink_dimsOnlyTheLabelByDefault() {
+        var input = HubDotBoardComposer.Input(items: items(2))
+        let lit = HubDotBoardComposer.compose(input, geometry: geometry, cache: cache)
+        input.headLevel = HubHeadBlink.unlitLevel
+        let off = HubDotBoardComposer.compose(input, geometry: geometry, cache: cache)
+        #expect(labelSum(off) < labelSum(lit) * 0.2)
+        #expect(titleSum(off) == titleSum(lit))
+
+        input.blinkScope = .row
+        let row = HubDotBoardComposer.compose(input, geometry: geometry, cache: cache)
+        #expect(titleSum(row) < titleSum(lit) * 0.2)
+    }
+
+    @Test func departure_takesTheHeadTitle() {
+        var input = HubDotBoardComposer.Input(items: items(1))
+        let before = HubDotBoardComposer.compose(input, geometry: geometry, cache: cache)
+        input.taken = true
+        let taken = HubDotBoardComposer.compose(input, geometry: geometry, cache: cache)
+        #expect(titleSum(before) > 0)
+        #expect(titleSum(taken) == 0)
+    }
+
+    @Test func empty_keepsTheSameGrid() {
+        let frame = HubDotBoardComposer.compose(.init(items: []), geometry: geometry, cache: cache)
+        #expect(frame.columns == geometry.columns)
+        #expect(frame.rows == geometry.rows)
+        #expect(frame.levels.contains { $0 > 0 })
+    }
+}
+
+private extension Date {
+    init(timeIntervalSince base: Date, offset: TimeInterval) {
+        // 波の 1 周期の頭にそろえてから足す。
+        let cycle = DepartChevronWave.period
+        let now = Date().timeIntervalSince(base)
+        let start = (now / cycle).rounded(.down) * cycle
+        self = base.addingTimeInterval(start + offset)
+    }
+}

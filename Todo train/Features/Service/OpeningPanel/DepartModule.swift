@@ -259,7 +259,8 @@ struct DepartChevronField: View {
 }
 
 /// 段の境だけ起こす。有限の TimelineSchedule は取り切ると止まり、`.animation` は表示リンクに乗る。
-private struct DepartChevronPlayer: View {
+/// Hub の掲示板でも使う。
+struct DepartChevronPlayer: View {
     @State private var date = Date()
 
     var body: some View {
@@ -291,7 +292,7 @@ private func followWaveEdges(
     }
 }
 
-private struct DepartChevronCanvas: View, Equatable {
+struct DepartChevronCanvas: View, Equatable {
     var frame: DepartChevronFrame
 
     var body: some View {

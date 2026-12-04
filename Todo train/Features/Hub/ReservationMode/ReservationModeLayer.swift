@@ -614,6 +614,8 @@ struct ReservationModeLayer: View {
     let deckContainerWidth: CGFloat
     let topBarTopInWindow: CGFloat
     let occupancyMarks: [TimetableOccupancyMark]
+    /// 掲示板の押し棒の見た目をハブ本体とそろえる。複製では押せない。
+    let canDepart: Bool
     let onToggleReserve: () -> Void
     let onReserveTicket: (Ticket) -> ReservationFlowModel.ReserveAttemptResult
     let onRemoveReservation: (Ticket) -> [Ticket]
@@ -630,6 +632,7 @@ struct ReservationModeLayer: View {
         deckContainerWidth: CGFloat,
         topBarTopInWindow: CGFloat,
         occupancyMarks: [TimetableOccupancyMark],
+        canDepart: Bool = true,
         onToggleReserve: @escaping () -> Void,
         onReserveTicket: @escaping (Ticket) -> ReservationFlowModel.ReserveAttemptResult,
         onRemoveReservation: @escaping (Ticket) -> [Ticket]
@@ -642,6 +645,7 @@ struct ReservationModeLayer: View {
         self.deckContainerWidth = deckContainerWidth
         self.topBarTopInWindow = topBarTopInWindow
         self.occupancyMarks = occupancyMarks
+        self.canDepart = canDepart
         self.onToggleReserve = onToggleReserve
         self.onReserveTicket = onReserveTicket
         self.onRemoveReservation = onRemoveReservation
@@ -831,6 +835,7 @@ struct ReservationModeLayer: View {
                 reservations: displayedReservations,
                 isReserving: isChromeExpanded,
                 flattensBottomCorners: isChromeExpanded,
+                canDepart: canDepart,
                 onRemoveReservation: { ticket in
                     let refreshed = onRemoveReservation(ticket)
                     if isReserving {

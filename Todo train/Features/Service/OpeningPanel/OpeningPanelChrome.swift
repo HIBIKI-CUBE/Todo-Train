@@ -295,20 +295,26 @@ struct OpeningPanelDepartLabel: View {
     var depth: Int = 0
     /// `.on .seg.nm`。3 段のあと 22ms で字が灯る。
     var markLit = false
+    /// 刻印。盤は「出 発」、Hub の掲示板は「発 車」。
+    var title = "出 発"
+    var fontSize: CGFloat = 15
+    var tracking: CGFloat = 9
+    /// 押せないときの面。刻印も薄くする。
+    var dimmed = false
 
     private typealias Palette = OpeningPanelTokens.Palette
 
     var body: some View {
-        Text("出 発")
-            .font(.system(size: 15, weight: .semibold))
-            .tracking(9)
-            .padding(.leading, 9)
-            .foregroundStyle(markLit ? Palette.departMark : Palette.segInk)
-            .shadow(color: markLit ? .clear : Color.black.opacity(0.45), radius: 0, y: 1)
+        Text(title)
+            .font(.system(size: fontSize, weight: .semibold))
+            .tracking(tracking)
+            .padding(.leading, tracking)
+            .foregroundStyle(markInk)
+            .shadow(color: markLit || dimmed ? .clear : Color.black.opacity(0.45), radius: 0, y: 1)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(stage == 3 ? Palette.departSunk : Palette.barFace)
+            .background(stage == 3 ? Palette.departSunk : (dimmed ? Palette.hex(0x4A4D50) : Palette.barFace))
             .overlay { stageShade }
             .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
             .background(alignment: .bottom) {
@@ -323,6 +329,11 @@ struct OpeningPanelDepartLabel: View {
 
     private var stage: Int {
         min(max(depth, 0), 3)
+    }
+
+    private var markInk: Color {
+        if markLit { return Palette.departMark }
+        return dimmed ? Palette.hex(0xF2E6C8, opacity: 0.22) : Palette.segInk
     }
 
     /// 静止は 2px、1 段目は 1px。2 段目以降は唇が消える。

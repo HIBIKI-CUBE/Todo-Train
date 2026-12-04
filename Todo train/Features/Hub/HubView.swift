@@ -35,6 +35,9 @@ struct HubView: View {
     @State private var slotFrameCache = HubSlotFrameCache()
     @State private var boardFrameCache = HubRectCache()
     @State private var departingTicketID: UUID?
+    /// 掲示板の発車を押したあと。切符が飛び終えたら乗車を始める。
+    @State private var hubDeparture: HubDeparture?
+    @State private var hubDepartureTask: Task<Void, Never>?
     @State private var isPuttingBack = false
     @State private var isReserving = false
     @State private var isReservationLayerMounted = false
@@ -186,28 +189,9 @@ struct HubView: View {
                 .allowsHitTesting(false)
             }
 
-            if isReservationLayerMounted {
-                ReservationModeLayer(
-                    isReserving: isReserving,
-                    stackTickets: stackTickets,
-                    reservations: reservations,
-                    boardFrameInCanvas: reservationBoardFrame,
-                    ticketSlotFramesInCanvas: ticketSlotFrames,
-                    deckContainerWidth: reservationDeckWidth,
-                    topBarTopInWindow: topBarTopInWindow,
-                    occupancyMarks: reservationOccupancyMarks,
-                    onToggleReserve: {
-                        toggleReservationMode()
-                    },
-                    onReserveTicket: { ticket in
-                        reserveTicketFromHub(ticket)
-                    },
-                    onRemoveReservation: { ticket in
-                        clearReservation(ticket)
-                        return stackTickets
-                    }
-                )
-            }
+            departureFly
+
+            reservationLayer(reservations: reservations)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .toolbar {
@@ -360,6 +344,7 @@ struct HubView: View {
                     departingTicketID = nil
                     focusedTicketID = nil
                     isPuttingBack = false
+                    hubDeparture = nil
                 }
             } else if lastWarmedBand != currentBand {
                 warmForecasts()
@@ -372,6 +357,48 @@ struct HubView: View {
                 .animation(ReservationMotion.chrome, value: isReserving)
         }
         .animation(TrainTheme.Motion.soft, value: sessionManager.focusUndoOffer?.eventID)
+    }
+
+    @ViewBuilder
+    private func reservationLayer(reservations: [Ticket]) -> some View {
+        if isReservationLayerMounted {
+            ReservationModeLayer(
+                isReserving: isReserving,
+                stackTickets: stackTickets,
+                reservations: reservations,
+                boardFrameInCanvas: reservationBoardFrame,
+                ticketSlotFramesInCanvas: ticketSlotFrames,
+                deckContainerWidth: reservationDeckWidth,
+                topBarTopInWindow: topBarTopInWindow,
+                occupancyMarks: reservationOccupancyMarks,
+                canDepart: canBoardGenerally,
+                onToggleReserve: {
+                    toggleReservationMode()
+                },
+                onReserveTicket: { ticket in
+                    reserveTicketFromHub(ticket)
+                },
+                onRemoveReservation: { ticket in
+                    clearReservation(ticket)
+                    return stackTickets
+                }
+            )
+        }
+    }
+
+    /// 掲示板の発車で飛ぶ切符。ハブ本体と同じ寸法の兄弟に置き、安全領域は動かさない。
+    @ViewBuilder
+    private var departureFly: some View {
+        if let hubDeparture,
+           let ticket = allTickets.first(where: { $0.id == hubDeparture.ticketID }),
+           !boardFrameCache.rect.isNull {
+            HubDepartTicketFly(
+                ticket: ticket,
+                departure: hubDeparture,
+                boardFrame: boardFrameCache.rect,
+                zoomNamespace: zoomNamespace
+            )
+        }
     }
 
     @ViewBuilder
@@ -509,6 +536,12 @@ struct HubView: View {
 
             HubDepartureBoard(
                 reservations: reservations,
+                departure: hubDeparture,
+                canDepart: canBoardGenerally,
+                departDisabledReason: boardDisabledReason,
+                onDepart: {
+                    departFromBoard()
+                },
                 onRemoveReservation: { ticket in
                     clearReservation(ticket)
                 },
@@ -932,6 +965,49 @@ struct HubView: View {
     private func requestBoard(_ ticket: Ticket) {
         guard canBoardGenerally else { return }
         proceedBoard(ticket)
+    }
+
+    /// 掲示板の発車。先発の切符が出てきて右へ飛び、飛び終えたところで乗車を始める。
+    private func departFromBoard() {
+        guard hubDeparture == nil,
+              canBoardGenerally,
+              !isReservationLayerMounted,
+              let ticket = sessionManager.reservedNextTicket()
+        else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let ticketID = ticket.id
+        hubDeparture = HubDeparture(ticketID: ticketID, startedAt: Date())
+        hubDepartureTask?.cancel()
+        hubDepartureTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(HubDepartTimeline.end))
+            guard !Task.isCancelled, hubDeparture?.ticketID == ticketID else { return }
+            // 飛んでいるあいだに予約が変わったら、乗車は始めない。
+            guard let head = sessionManager.reservedNextTicket(), head.id == ticketID else {
+                hubDeparture = nil
+                return
+            }
+            // 飛んだ切符をズームの起点にする（HubDepartTicketFly が持つ）。
+            ticketMotion.zoomSourceID = head.id
+            do {
+                try sessionManager.board(ticket: head)
+            } catch let error as SessionError where error == .pauseLimitReached {
+                ticketMotion.zoomSourceID = nil
+                hubDeparture = nil
+                pendingBoardTicket = head
+                showPauseLimitSheet = true
+                return
+            } catch {
+                ticketMotion.zoomSourceID = nil
+                hubDeparture = nil
+                errorMessage = error.localizedDescription
+                showError = true
+                return
+            }
+            // 乗車の画面が開けば消える。開かないときの後始末。
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, hubDeparture?.ticketID == ticketID else { return }
+            hubDeparture = nil
+        }
     }
 
     private func proceedBoard(_ ticket: Ticket) {

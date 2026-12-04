@@ -746,15 +746,19 @@ struct OpeningPanelRaisedControl<Content: View>: View {
 struct OpeningPanelPushBar<Content: View>: View {
     var columnLit = false
     var chevronsFlowing = false
+    /// 押せないときは「DEPART」の刻印も薄くする。
+    var legendDimmed = false
     private var content: Content
 
     init(
         columnLit: Bool = false,
         chevronsFlowing: Bool = false,
+        legendDimmed: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
         self.columnLit = columnLit
         self.chevronsFlowing = chevronsFlowing
+        self.legendDimmed = legendDimmed
         self.content = content()
     }
 
@@ -766,7 +770,11 @@ struct OpeningPanelPushBar<Content: View>: View {
             Text("DEPART")
                 .font(OpeningPanelFaceFont.legend(6))
                 .tracking(0.3)
-                .foregroundStyle(OpeningPanelTokens.Palette.engraved)
+                .foregroundStyle(
+                    legendDimmed
+                        ? OpeningPanelTokens.Palette.hex(0xF2E6C8, opacity: 0.4)
+                        : OpeningPanelTokens.Palette.engraved
+                )
                 .lineLimit(1)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
