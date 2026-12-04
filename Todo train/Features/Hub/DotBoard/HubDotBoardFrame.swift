@@ -61,6 +61,67 @@ struct HubDotBoardGeometry: Equatable {
     }
 }
 
+/// 行の並び（点の数）。予約モードで入れる位置の隙間を開けると、行が少し縮み、
+/// `gapIndex` 番目の行の前に隙間が入る。隙間が無ければ、いつもの並びと同じ。
+struct HubDotBoardRowLayout: Equatable {
+    var margin: Int
+    var rowDots: Int
+    var gapDots: Int
+    var gapIndex: Int
+
+    /// 行 `slot` の上端（点、窓の上から）。
+    func top(_ slot: Int) -> Int {
+        margin + slot * rowDots + (gapDots > 0 && slot >= gapIndex ? gapDots : 0)
+    }
+
+    /// 3 行の下端。
+    var bottom: Int { top(2) + rowDots }
+
+    /// 行のあいだ `index` の高さ（点）。隙間のある位置は隙間の中央。
+    func seam(_ index: Int) -> Int {
+        gapDots > 0 && index == gapIndex ? margin + gapIndex * rowDots + gapDots / 2 : top(index)
+    }
+}
+
+extension HubDotBoardGeometry {
+    /// 隙間の高さ（pt）。
+    static let gapPoints: CGFloat = 22
+
+    var fullGapDots: Int {
+        Int((Self.gapPoints * scale / CGFloat(pitchPixels)).rounded())
+    }
+
+    /// `gapIndex` が nil か、開き具合が 0 なら、隙間なしの並び。
+    func rowLayout(gapIndex: Int?, openness: Double = 1) -> HubDotBoardRowLayout {
+        let plain = HubDotBoardRowLayout(margin: topMargin, rowDots: rowDots, gapDots: 0, gapIndex: 0)
+        guard let gapIndex, openness > 0 else { return plain }
+        let gap = Int((Double(fullGapDots) * min(1, openness)).rounded())
+        guard gap > 0 else { return plain }
+        let total = 3 * rowDots
+        let eff = (total - gap) / 3
+        let leftover = total - gap - 3 * eff
+        return HubDotBoardRowLayout(
+            margin: topMargin + leftover / 2,
+            rowDots: eff,
+            gapDots: gap,
+            gapIndex: min(max(gapIndex, 0), 2)
+        )
+    }
+
+    /// 点の位置（窓の上から）を pt にする。
+    func y(ofDot dot: Int) -> CGFloat {
+        CGFloat(originY + dot * pitchPixels) / scale
+    }
+
+    func rowTop(_ index: Int, layout: HubDotBoardRowLayout) -> CGFloat {
+        y(ofDot: layout.top(index))
+    }
+
+    func rowHeight(layout: HubDotBoardRowLayout) -> CGFloat {
+        CGFloat(layout.rowDots * pitchPixels) / scale
+    }
+}
+
 /// 点の色の種類。赤は使わない。
 enum HubDotInk: UInt8, CaseIterable {
     case none = 0
@@ -223,6 +284,10 @@ enum HubDotBoardComposer {
         var marqueeElapsed: TimeInterval = 0
         /// 「外す」を出している行。分数を消す。
         var armedIndex: Int?
+        /// 入れる位置の隙間を開ける、行のあいだの番号。nil なら開けない。
+        var gapIndex: Int?
+        /// 隙間の開き具合（0…1）。出入りのあいだだけ途中の値になる。
+        var gapOpenness: Double = 1
     }
 
     final class SpriteCache {
@@ -313,7 +378,8 @@ enum HubDotBoardComposer {
         cache: SpriteCache
     ) -> HubDotBoardFrame {
         var frame = HubDotBoardFrame(columns: geometry.columns, rows: geometry.rows)
-        let rowDots = geometry.rowDots
+        let layout = geometry.rowLayout(gapIndex: input.gapIndex, openness: input.gapOpenness)
+        let rowDots = layout.rowDots
         let count = input.items.count
         let stage = input.rollStage
         let shift = Int((Double(stage * rowDots) / Double(HubDepartTimeline.rollSteps)).rounded())
@@ -326,7 +392,7 @@ enum HubDotBoardComposer {
         for index in 0..<3 {
             let mode: RoleMode = (index == 0 && remaining > 0) ? .chip : (index < remaining ? .bright : .dim)
             let sprite = cache.role(index, mode: mode)
-            let y0 = geometry.topMargin + index * rowDots
+            let y0 = layout.top(index)
             frame.blit(
                 sprite,
                 x: geometry.pad,
@@ -339,15 +405,15 @@ enum HubDotBoardComposer {
             )
         }
 
-        let clipTop = geometry.topMargin
-        let clipBottom = geometry.topMargin + 3 * rowDots
+        let clipTop = layout.top(0)
+        let clipBottom = layout.bottom
         let speed = marqueeSpeed(geometry: geometry)
         let marqueeOffset = Int((max(0, input.marqueeElapsed - marqueeHold) * Double(speed)).rounded(.down))
         let marqueeGap = Int((marqueeGapPoints * geometry.scale / CGFloat(geometry.pitchPixels)).rounded())
 
         for slot in 0..<4 {
             if slot == 0, input.taken { continue }
-            let y = geometry.topMargin + slot * rowDots - shift
+            let y = layout.top(slot) - shift
             guard slot < count else {
                 if slot < 3 || stage > 0 {
                     let dash = cache.dash()

@@ -4,6 +4,7 @@
 //
 //  運行の掲示板。16 ドットの窓と、矢羽根と発車の押し棒を並べた 1 列を、1 つの筐体にまとめる（案 8）。
 //  先発の札は押し棒の輪と同じ波で明滅する。発車を押すと先発の切符が出てきて右へ飛び、乗車が始まる。
+//  予約モードでは、入れる位置を ▶ー の印と行のあいだの隙間で示す。タップでも引いても動く。
 //
 
 import SwiftUI
@@ -29,6 +30,10 @@ struct HubDepartureBoard: View {
     var departDisabledReason: String?
     /// nil なら押し棒は飾り（予約モードの複製など）。
     var onDepart: (() -> Void)?
+    /// 予約モードで、入れる位置（行のあいだの番号。0 が先頭、予約の本数が末尾）。nil なら印も隙間も出さない。
+    var insertPosition: Int?
+    /// 印を動かす（行のあいだのタップと、上下に引く）。nil なら動かせない。
+    var onMoveInsertPosition: ((Int) -> Void)?
     let onRemoveReservation: (Ticket) -> Void
     let onReserve: () -> Void
 
@@ -41,6 +46,10 @@ struct HubDepartureBoard: View {
     @State private var clock = Date()
     @State private var marqueeEpoch = Date()
     @State private var renderer = HubDotBoardRenderer()
+    /// 隙間の開き具合（0…1）。予約モードの出入りで動く。印を動かすあいだは 1 のまま。
+    @State private var gapProgress: Double = 0
+    /// 印を閉じるあいだ、隙間を開けていた位置を覚えておく。
+    @State private var lastGapIndex = 0
 
     private enum Palette {
         static let headerTitle = Color(red: 238 / 255, green: 240 / 255, blue: 244 / 255).opacity(0.8)
@@ -49,6 +58,7 @@ struct HubDepartureBoard: View {
         static let doneButtonInk = Color(red: 0x2B / 255.0, green: 0x2A / 255.0, blue: 0x26 / 255.0)
         static let removeButtonFill = Color(red: 0x2A / 255.0, green: 0x30 / 255.0, blue: 0x3C / 255.0)
         static let buttonInk = Color.white
+        static let insertMarker = Color(red: 0xFF / 255.0, green: 0xB0 / 255.0, blue: 0x00 / 255.0)
 
         static func bezel(_ scheme: ColorScheme) -> [Gradient.Stop] {
             let dark = scheme == .dark
@@ -160,6 +170,21 @@ struct HubDepartureBoard: View {
                 disarm(animated: false)
             }
         }
+        .onChange(of: insertPosition) { _, value in
+            if let value { lastGapIndex = value }
+            let target: Double = value == nil ? 0 : 1
+            if gapProgress != target {
+                withAnimation(ReservationMotion.toggle) {
+                    gapProgress = target
+                }
+            }
+        }
+        .onAppear {
+            if let insertPosition {
+                lastGapIndex = insertPosition
+                gapProgress = 1
+            }
+        }
         .onDisappear {
             disarmTask?.cancel()
             disarmTask = nil
@@ -225,17 +250,8 @@ struct HubDepartureBoard: View {
 
     private var windowSection: some View {
         let geometry = self.geometry
-        return ZStack(alignment: .topLeading) {
-            if windowDeparture != nil {
-                TimelineView(.animation) { context in
-                    HubDotBoardWindow(input: windowInput(at: context.date), renderer: renderer, geometry: geometry)
-                }
-            } else {
-                HubDotBoardWindow(input: windowInput(at: clock), renderer: renderer, geometry: geometry)
-            }
-            if let geometry {
-                rowControls(geometry)
-            }
+        return HubGapAnimated(openness: gapProgress) { openness in
+            windowStack(geometry: geometry, openness: openness)
         }
         .frame(maxWidth: .infinity)
         .frame(height: Layout.windowHeight)
@@ -250,6 +266,47 @@ struct HubDepartureBoard: View {
             await runClock(geometry: geometry)
         }
         .accessibilityElement(children: .contain)
+    }
+
+    /// 隙間を開けている位置。印を閉じるあいだは、最後に開けていた位置。
+    private var gapIndex: Int {
+        insertPosition ?? lastGapIndex
+    }
+
+    private func windowStack(geometry: HubDotBoardGeometry?, openness: Double) -> some View {
+        let layout = geometry?.rowLayout(gapIndex: gapIndex, openness: openness)
+        return ZStack(alignment: .topLeading) {
+            if windowDeparture != nil {
+                TimelineView(.animation) { context in
+                    HubDotBoardWindow(
+                        input: windowInput(at: context.date, openness: openness),
+                        renderer: renderer,
+                        geometry: geometry
+                    )
+                }
+            } else {
+                HubDotBoardWindow(
+                    input: windowInput(at: clock, openness: openness),
+                    renderer: renderer,
+                    geometry: geometry
+                )
+            }
+            if let geometry, let layout {
+                rowControls(geometry, layout: layout)
+                if openness > 0 {
+                    insertMarker(geometry, layout: layout, openness: openness)
+                }
+                if insertPosition != nil, onMoveInsertPosition != nil {
+                    seamControls(geometry, layout: layout)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            insertDragGesture(geometry),
+            including: (insertPosition != nil && onMoveInsertPosition != nil) ? .all : .subviews
+        )
     }
 
     private var isBlinking: Bool {
@@ -275,7 +332,7 @@ struct HubDepartureBoard: View {
         )
     }
 
-    private func windowInput(at date: Date) -> HubDotBoardComposer.Input {
+    private func windowInput(at date: Date, openness: Double = 0) -> HubDotBoardComposer.Input {
         let items = visibleReservations.map { ticket in
             HubDotBoardComposer.Item(
                 id: ticket.id,
@@ -293,6 +350,10 @@ struct HubDepartureBoard: View {
         }
         if let armedTicketID {
             input.armedIndex = visibleTicketIDs.firstIndex(of: armedTicketID)
+        }
+        if openness > 0 {
+            input.gapIndex = gapIndex
+            input.gapOpenness = openness
         }
         return input
     }
@@ -327,7 +388,7 @@ struct HubDepartureBoard: View {
         return epoch.addingTimeInterval(hold + steps / speed + 0.000_2)
     }
 
-    private func rowControls(_ geometry: HubDotBoardGeometry) -> some View {
+    private func rowControls(_ geometry: HubDotBoardGeometry, layout: HubDotBoardRowLayout) -> some View {
         ForEach(0..<Layout.rowCount, id: \.self) { index in
             Group {
                 if index < visibleReservations.count {
@@ -339,9 +400,77 @@ struct HubDepartureBoard: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: geometry.rowHeight)
-            .offset(y: geometry.rowTop(index))
+            .frame(height: geometry.rowHeight(layout: layout))
+            .offset(y: geometry.rowTop(index, layout: layout))
         }
+    }
+
+    // MARK: - Insert marker
+
+    /// 行のあいだの高さ（隙間を開ける前）。引いたときの吸い付きは、この高さでいちばん近いあいだを選ぶ。
+    private func plainSeamYs(_ geometry: HubDotBoardGeometry) -> [CGFloat] {
+        let plain = geometry.rowLayout(gapIndex: nil)
+        return (0...visibleReservations.count).map { geometry.y(ofDot: plain.seam($0)) }
+    }
+
+    private func insertMarker(
+        _ geometry: HubDotBoardGeometry,
+        layout: HubDotBoardRowLayout,
+        openness: Double
+    ) -> some View {
+        let height: CGFloat = 16
+        let centerY = geometry.y(ofDot: layout.seam(gapIndex))
+        let clamped = min(max(centerY, height / 2), Layout.windowHeight - height / 2)
+        return HubInsertMarker(color: Palette.insertMarker)
+            .frame(height: height)
+            .padding(.horizontal, 2)
+            .offset(y: clamped - height / 2)
+            .opacity(openness)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// 行のあいだに置く当たり。タップで印がそのあいだへ動く。
+    private func seamControls(_ geometry: HubDotBoardGeometry, layout: HubDotBoardRowLayout) -> some View {
+        let count = visibleReservations.count
+        return ForEach(0...count, id: \.self) { index in
+            let band = ReservationInsertRules.seamBand(
+                centerY: geometry.y(ofDot: layout.seam(index)),
+                windowHeight: Layout.windowHeight
+            )
+            Button {
+                moveInsert(to: index)
+            } label: {
+                Color.clear
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .frame(height: band.height)
+            .offset(y: band.top)
+            .accessibilityLabel(
+                "入れる位置を\(ReservationInsertRules.label(index: index, reservationCount: count))にする"
+            )
+            .accessibilityAddTraits(index == insertPosition ? .isSelected : [])
+        }
+    }
+
+    private func insertDragGesture(_ geometry: HubDotBoardGeometry?) -> some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                guard let geometry, insertPosition != nil else { return }
+                let index = ReservationInsertRules.nearestSeam(
+                    y: value.location.y,
+                    seamYs: plainSeamYs(geometry)
+                )
+                moveInsert(to: index)
+            }
+    }
+
+    private func moveInsert(to index: Int) {
+        guard let onMoveInsertPosition, index != insertPosition else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        onMoveInsertPosition(index)
     }
 
     private func occupiedRow(index: Int, ticket: Ticket) -> some View {
@@ -518,6 +647,49 @@ struct HubDepartureBoard: View {
 
     static func rowAccessibilityLabel(role: String, title: String, minutes: Int) -> String {
         "\(role) \(title) \(minutes)分"
+    }
+}
+
+/// 隙間の開き具合を、出入りのあいだ 1 コマごとに渡して中身を作り直す。
+private struct HubGapAnimated<Content: View>: View, Animatable {
+    var openness: Double
+    var content: (Double) -> Content
+
+    var animatableData: Double {
+        get { openness }
+        set { openness = newValue }
+    }
+
+    var body: some View {
+        content(openness)
+    }
+}
+
+/// ▶ー の印。入る場所の隙間に置く。琥珀色の線に、先の三角。
+private struct HubInsertMarker: View {
+    var color: Color
+
+    var body: some View {
+        HStack(spacing: 2) {
+            HubInsertTriangle()
+                .fill(color)
+                .frame(width: 10, height: 12)
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(color)
+                .frame(height: 3)
+        }
+        .shadow(color: color.opacity(0.55), radius: 3)
+    }
+}
+
+private struct HubInsertTriangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 

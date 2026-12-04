@@ -68,6 +68,24 @@ extension SessionManager {
         )
     }
 
+    /// 予約列の `position` 番目に足す（0 が先頭、列の長さ以上は末尾）。発車しない。3本上限は守る。
+    /// 並べ替えはしない。入れる切符の前後だけで順を決める。
+    func reserveNextRide(
+        ticket: Ticket,
+        via: ReservationVia,
+        at position: Int,
+        now: Date? = nil
+    ) throws {
+        try reserveNextRide(
+            ticket: ticket,
+            via: via,
+            insertAtHead: false,
+            bypassQueueCapacity: false,
+            insertIndex: position,
+            now: now
+        )
+    }
+
     /// 乗り換えで置いてきた切符を先頭に入れる。3本上限を超えてよい。
     func reserveNextRideAtHeadFromSwitch(ticket: Ticket, now: Date) throws {
         try reserveNextRide(
@@ -84,6 +102,7 @@ extension SessionManager {
         via: ReservationVia,
         insertAtHead: Bool,
         bypassQueueCapacity: Bool,
+        insertIndex: Int? = nil,
         now: Date? = nil
     ) throws {
         let now = now ?? clock.now
@@ -107,6 +126,13 @@ extension SessionManager {
             for (offset, member) in queue.enumerated() where member.id != ticket.id {
                 member.reservedAt = now.addingTimeInterval(TimeInterval(offset + 1))
             }
+        } else if let insertIndex {
+            reservedAt = Self.reorderForInsert(
+                ticket: ticket,
+                queue: queue,
+                index: insertIndex,
+                now: now
+            )
         } else {
             reservedAt = now
         }
@@ -120,6 +146,28 @@ extension SessionManager {
         }
         bumpCompanionSync()
         try save()
+    }
+
+    /// `index` 番目に入れる切符の `reservedAt` を返し、あとに続く予約を 1 秒ずつ後ろへずらす。
+    /// 先頭に入れる乗り換えと同じやり方。前にある予約は動かさない（過去へずらすと、その切符の
+    /// 乗車記録が予約より新しく見えて、乗車済みと数えられるため）。
+    /// 直前の予約がすでに `now` より先の時刻なら（直前の挿入でずらしたあと）、その 1 秒後に置く。
+    private static func reorderForInsert(
+        ticket: Ticket,
+        queue: [Ticket],
+        index: Int,
+        now: Date
+    ) -> Date {
+        let others = queue.filter { $0.id != ticket.id }
+        let slot = min(max(index, 0), others.count)
+        var reservedAt = now
+        if slot > 0, let previous = others[slot - 1].reservedAt, previous >= now {
+            reservedAt = previous.addingTimeInterval(1)
+        }
+        for (offset, member) in others[slot...].enumerated() {
+            member.reservedAt = reservedAt.addingTimeInterval(TimeInterval(offset + 1))
+        }
+        return reservedAt
     }
 
     /// 先頭の予約だけを外す。発車しない。

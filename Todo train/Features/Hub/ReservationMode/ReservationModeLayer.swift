@@ -617,10 +617,13 @@ struct ReservationModeLayer: View {
     /// 掲示板の押し棒の見た目をハブ本体とそろえる。複製では押せない。
     let canDepart: Bool
     let onToggleReserve: () -> Void
-    let onReserveTicket: (Ticket) -> ReservationFlowModel.ReserveAttemptResult
+    /// 入れる位置（予約の何番目か）といっしょに渡す。
+    let onReserveTicket: (Ticket, Int) -> ReservationFlowModel.ReserveAttemptResult
     let onRemoveReservation: (Ticket) -> [Ticket]
 
     @State private var model: ReservationFlowModel
+    /// 選んだ入れる位置（行のあいだの番号）。nil は末尾。入れたあとと、予約モードを出たときに末尾へ戻る。
+    @State private var requestedInsert: Int?
     @State private var measuredBoardHeight: CGFloat
 
     init(
@@ -634,7 +637,7 @@ struct ReservationModeLayer: View {
         occupancyMarks: [TimetableOccupancyMark],
         canDepart: Bool = true,
         onToggleReserve: @escaping () -> Void,
-        onReserveTicket: @escaping (Ticket) -> ReservationFlowModel.ReserveAttemptResult,
+        onReserveTicket: @escaping (Ticket, Int) -> ReservationFlowModel.ReserveAttemptResult,
         onRemoveReservation: @escaping (Ticket) -> [Ticket]
     ) {
         self.isReserving = isReserving
@@ -665,6 +668,36 @@ struct ReservationModeLayer: View {
 
     private var displayedReservations: [Ticket] {
         reservations.filter { !model.pendingBoardRevealIDs.contains($0.id) }
+    }
+
+    /// 印と隙間を出すか。入れるきっぷがあり、列に空きがあるときだけ。満杯なら出さない。
+    private var showsInsertMarker: Bool {
+        isChromeExpanded && ReservationInsertRules.showsMarker(
+            reservationCount: displayedReservations.count,
+            hasTicketsToInsert: !model.flowTickets.isEmpty
+        )
+    }
+
+    /// 印の位置。列の本数に収めた番号。
+    private var effectiveInsert: Int {
+        ReservationInsertRules.effectiveIndex(
+            requested: requestedInsert,
+            reservationCount: displayedReservations.count
+        )
+    }
+
+    /// 印の位置で予約する。
+    private var reserveAtMarker: (Ticket) -> ReservationFlowModel.ReserveAttemptResult {
+        { ticket in onReserveTicket(ticket, effectiveInsert) }
+    }
+
+    private func moveInsertMarker(to seam: Int) {
+        // 飲み込みの途中は動かさない。入れる位置は、飲み込みが始まった時点で決まっている。
+        guard model.swallowingTicket == nil else { return }
+        requestedInsert = ReservationInsertRules.requested(
+            forSeam: seam,
+            reservationCount: displayedReservations.count
+        )
     }
 
     private var isSlotFull: Bool {
@@ -748,7 +781,7 @@ struct ReservationModeLayer: View {
                                 slitCenterY: slitCenterY,
                                 slitBottomY: slitBottomY,
                                 isFull: displayedReservations.count >= SessionManager.nextRideQueueCapacity,
-                                onAttemptReserve: onReserveTicket
+                                onAttemptReserve: reserveAtMarker
                             )
                         },
                         onTouchEnded: { localPoint, time in
@@ -760,7 +793,7 @@ struct ReservationModeLayer: View {
                                 flowCenterY: flowCenterY,
                                 slitCenterY: slitCenterY,
                                 isFull: displayedReservations.count >= SessionManager.nextRideQueueCapacity,
-                                onAttemptReserve: onReserveTicket
+                                onAttemptReserve: reserveAtMarker
                             )
                         },
                         onTouchCancelled: { _, _ in
@@ -783,6 +816,7 @@ struct ReservationModeLayer: View {
                 model.updateGeometry(slitCenterY: slitCenterY, flowCenterY: nextCenter)
             }
             .onChange(of: isReserving) { _, reserving in
+                requestedInsert = nil
                 if reserving {
                     model.prepareForEntry(tickets: stackTickets)
                 } else {
@@ -793,6 +827,10 @@ struct ReservationModeLayer: View {
                 if isReserving {
                     model.syncExternalTickets(stackTickets)
                 }
+            }
+            .onChange(of: displayedReservations.map(\.id)) { _, _ in
+                // 入れたあと、外したあと、先発が出たあとは、印を末尾へ置き直す。
+                requestedInsert = nil
             }
         }
         .ignoresSafeArea()
@@ -836,6 +874,8 @@ struct ReservationModeLayer: View {
                 isReserving: isChromeExpanded,
                 flattensBottomCorners: isChromeExpanded,
                 canDepart: canDepart,
+                insertPosition: showsInsertMarker ? effectiveInsert : nil,
+                onMoveInsertPosition: { moveInsertMarker(to: $0) },
                 onRemoveReservation: { ticket in
                     let refreshed = onRemoveReservation(ticket)
                     if isReserving {
@@ -877,12 +917,19 @@ struct ReservationModeLayer: View {
                     .multilineTextAlignment(.center)
                     .transition(.opacity)
             } else if !model.flowTickets.isEmpty {
-                Text("横に送って選ぶ ・ 上へ払うと投入口へ")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .opacity(0.9)
-                    .multilineTextAlignment(.center)
-                    .transition(.opacity)
+                VStack(spacing: 4) {
+                    Text("横に送って選ぶ ・ 上へ払うと投入口へ")
+                    if showsInsertMarker {
+                        Text("印は\(ReservationInsertRules.label(index: effectiveInsert, reservationCount: displayedReservations.count))")
+                            .font(.system(size: 12))
+                            .opacity(0.85)
+                    }
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .opacity(0.9)
+                .multilineTextAlignment(.center)
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 20)

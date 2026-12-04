@@ -173,7 +173,7 @@ struct HubDotBoardWindow: View {
                         .blendMode(.screen)
                         .opacity(0.5)
                 }
-                separators(geometry)
+                separators(geometry, layout: geometry.rowLayout(gapIndex: input.gapIndex, openness: input.gapOpenness))
             }
             LinearGradient(
                 stops: [
@@ -209,14 +209,17 @@ struct HubDotBoardWindow: View {
         .accessibilityHidden(true)
     }
 
-    private func separators(_ geometry: HubDotBoardGeometry) -> some View {
+    private func separators(_ geometry: HubDotBoardGeometry, layout: HubDotBoardRowLayout) -> some View {
         let line = 1 / geometry.scale
         return ZStack(alignment: .topLeading) {
             ForEach(1..<3, id: \.self) { index in
-                Rectangle()
-                    .fill(Color.white.opacity(0.055))
-                    .frame(height: line)
-                    .offset(y: geometry.rowTop(index) - line)
+                // 隙間のところには引かない。そこには印が入る。
+                if !(layout.gapDots > 0 && index == layout.gapIndex) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.055))
+                        .frame(height: line)
+                        .offset(y: geometry.rowTop(index, layout: layout) - line)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

@@ -375,8 +375,8 @@ struct HubView: View {
                 onToggleReserve: {
                     toggleReservationMode()
                 },
-                onReserveTicket: { ticket in
-                    reserveTicketFromHub(ticket)
+                onReserveTicket: { ticket, position in
+                    reserveTicketFromHub(ticket, at: position)
                 },
                 onRemoveReservation: { ticket in
                     clearReservation(ticket)
@@ -938,9 +938,9 @@ struct HubView: View {
         return slotFrameCache.frames
     }
 
-    private func reserveTicketFromHub(_ ticket: Ticket) -> ReservationFlowModel.ReserveAttemptResult {
+    private func reserveTicketFromHub(_ ticket: Ticket, at position: Int) -> ReservationFlowModel.ReserveAttemptResult {
         do {
-            try sessionManager.reserveNextRide(ticket: ticket, via: .hub)
+            try sessionManager.reserveNextRide(ticket: ticket, via: .hub, at: position)
             return .reserved
         } catch let error as SessionError where error == .nextRideQueueFull {
             return .full

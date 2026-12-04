@@ -251,6 +251,118 @@ struct HubDotBoardComposerTests {
     }
 }
 
+// MARK: - 入れる位置の隙間
+
+@MainActor
+struct HubDotBoardInsertGapTests {
+    let cache = HubDotBoardComposer.SpriteCache(book: DotGlyphBook())
+
+    private var geometry: HubDotBoardGeometry {
+        HubDotBoardGeometry(size: CGSize(width: 355, height: HubDotBoardGeometry.windowHeight), scale: 3)!
+    }
+
+    private func items(_ count: Int) -> [HubDotBoardComposer.Item] {
+        (0..<count).map { _ in HubDotBoardComposer.Item(id: UUID(), title: "議事録まとめ", minutes: 15) }
+    }
+
+    private func rowSum(_ frame: HubDotBoardFrame, from: Int, to: Int) -> Float {
+        var sum: Float = 0
+        for row in max(0, from)..<max(from, to) {
+            for column in 0..<frame.columns {
+                sum += frame.level(row: row, column: column)
+            }
+        }
+        return sum
+    }
+
+    @Test func layout_withoutGap_isTheUsualRows() {
+        let geometry = self.geometry
+        for layout in [
+            geometry.rowLayout(gapIndex: nil),
+            geometry.rowLayout(gapIndex: 1, openness: 0),
+        ] {
+            #expect(layout.gapDots == 0)
+            #expect(layout.rowDots == geometry.rowDots)
+            for index in 0..<3 {
+                #expect(layout.top(index) == geometry.topMargin + index * geometry.rowDots)
+                #expect(geometry.rowTop(index, layout: layout) == geometry.rowTop(index))
+            }
+            #expect(geometry.rowHeight(layout: layout) == geometry.rowHeight)
+            #expect(layout.bottom == geometry.topMargin + 3 * geometry.rowDots)
+        }
+    }
+
+    @Test func layout_withGap_keepsTheWindowAndOpensOnlyAtTheChosenSeam() {
+        let geometry = self.geometry
+        let plain = geometry.rowLayout(gapIndex: nil)
+        for gapIndex in 0...2 {
+            let layout = geometry.rowLayout(gapIndex: gapIndex)
+            #expect(layout.gapDots == geometry.fullGapDots)
+            #expect(layout.gapDots > 0)
+            // 3 行ぶんの高さの中に収まる。
+            #expect(layout.top(0) >= plain.top(0))
+            #expect(layout.bottom <= plain.bottom)
+            #expect(plain.bottom - layout.bottom <= 2)
+            // 行のあいだの間隔は、隙間のある所だけ広い。
+            for seam in 1...2 {
+                let space = layout.top(seam) - (layout.top(seam - 1) + layout.rowDots)
+                #expect(space == (seam == gapIndex ? layout.gapDots : 0))
+            }
+            #expect(layout.rowDots >= 16)
+        }
+    }
+
+    @Test func layout_gapGrowsWithOpenness() {
+        let geometry = self.geometry
+        let half = geometry.rowLayout(gapIndex: 1, openness: 0.5)
+        let full = geometry.rowLayout(gapIndex: 1, openness: 1)
+        #expect(half.gapDots > 0)
+        #expect(half.gapDots < full.gapDots)
+        #expect(half.rowDots > full.rowDots)
+        #expect(geometry.rowLayout(gapIndex: 1, openness: 2).gapDots == full.gapDots)
+    }
+
+    @Test func layout_seamIsTheGapCenterWhereOpen() {
+        let geometry = self.geometry
+        let layout = geometry.rowLayout(gapIndex: 1)
+        let gapTop = layout.top(0) + layout.rowDots
+        #expect(layout.seam(1) == gapTop + layout.gapDots / 2)
+        #expect(layout.seam(2) == layout.top(2))
+        #expect(layout.seam(0) == layout.top(0))
+    }
+
+    @Test func compose_gapRowsStayDark_andBothSidesStayLit() {
+        let geometry = self.geometry
+        for gapIndex in 0...2 {
+            let count = 2
+            var input = HubDotBoardComposer.Input(items: items(count))
+            input.gapIndex = gapIndex
+            let frame = HubDotBoardComposer.compose(input, geometry: geometry, cache: cache)
+            let layout = geometry.rowLayout(gapIndex: gapIndex)
+            let gapTop = layout.top(gapIndex) - layout.gapDots
+            #expect(rowSum(frame, from: gapTop, to: gapTop + layout.gapDots) == 0)
+            if gapIndex > 0 {
+                #expect(rowSum(frame, from: layout.top(0), to: layout.top(0) + layout.rowDots) > 0)
+            }
+            #expect(rowSum(frame, from: layout.top(gapIndex), to: layout.top(gapIndex) + layout.rowDots) > 0)
+        }
+    }
+
+    @Test func compose_withoutGap_isUnchanged() {
+        let geometry = self.geometry
+        let base = HubDotBoardComposer.compose(.init(items: items(2)), geometry: geometry, cache: cache)
+        var input = HubDotBoardComposer.Input(items: items(2))
+        input.gapIndex = 1
+        input.gapOpenness = 0
+        let closed = HubDotBoardComposer.compose(input, geometry: geometry, cache: cache)
+        #expect(closed.levels == base.levels)
+        input.gapIndex = nil
+        input.gapOpenness = 1
+        let none = HubDotBoardComposer.compose(input, geometry: geometry, cache: cache)
+        #expect(none.levels == base.levels)
+    }
+}
+
 private extension Date {
     init(timeIntervalSince base: Date, offset: TimeInterval) {
         // 波の 1 周期の頭にそろえてから足す。
