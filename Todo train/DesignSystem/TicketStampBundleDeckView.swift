@@ -47,6 +47,11 @@ struct TicketStampBundleDeckView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var spread: CGFloat = 0
+    @State private var spreadDrive: SpreadDrive = .uniform
+    @State private var closeMix: CGFloat = 1
+    @State private var motionGeneration = 0
+    /// 時差で開いているあいだの開始時刻。`spread` のアニメーション中間値はここからは読めない。
+    @State private var openStartedAt: Date? = nil
     @State private var focusPosition: CGFloat = 0
     @State private var liftedFocus: CGFloat = 0
     @State private var fanSession = TicketStampBundleFanSession.closed
@@ -201,41 +206,54 @@ struct TicketStampBundleDeckView: View {
     private func fanBody(screen: TicketStampBundleLayout.Screen) -> some View {
         if reduceMotion, pinnedSpread == nil, !playsSpreadDemo {
             ZStack {
-                fanLayer(spread: 0, screen: screen)
+                fanLayer(spread: 0, screen: screen, usesCardDrive: false)
                     .opacity(1 - renderedSpread)
-                fanLayer(spread: 1, screen: screen)
+                fanLayer(spread: 1, screen: screen, usesCardDrive: false)
                     .opacity(renderedSpread)
             }
         } else {
-            fanLayer(spread: renderedSpread, screen: screen)
+            fanLayer(
+                spread: renderedSpread,
+                screen: screen,
+                usesCardDrive: gesturesEnabled && !reduceMotion
+            )
         }
     }
 
-    private func fanLayer(spread: CGFloat, screen: TicketStampBundleLayout.Screen) -> some View {
+    private func fanLayer(
+        spread: CGFloat,
+        screen: TicketStampBundleLayout.Screen,
+        usesCardDrive: Bool
+    ) -> some View {
         let count = max(stamps.count, 1)
-        let placement = TicketStampBundleLayout.placement(spread: spread, count: count, screen: screen)
+        let cardSpreads = (0..<count).map { index in
+            cardSpread(index: index, count: count, uniform: spread, live: usesCardDrive)
+        }
         let rotationOffset = effectiveFanRotationOffset(spread: spread, screen: screen, count: count)
         let focus = shownFocus
-        let ticket = placement.ticket
-        let scale = ticket.width / TicketStampBundleLayout.baseWidth
-        let visibleAngleMax = TicketStampBundleLayout.openFanVisibleAngleMax(
-            placement: placement,
-            safeRect: screen.safeRect
+        let sharesPlacement = cardSpreads.allSatisfy { abs($0 - cardSpreads[0]) < 0.0001 }
+        let sharedPlacement = TicketStampBundleLayout.placement(
+            spread: cardSpreads[0],
+            count: count,
+            screen: screen
         )
-        let clipsToVisibleWindow = spread > 0.95
         return ZStack(alignment: .topLeading) {
             ForEach(Array(stamps.enumerated()), id: \.element.id) { index, stamp in
-                let effectiveAngle = TicketStampBundleLayout.effectiveAngle(
-                    index: index,
-                    count: count,
-                    step: placement.step,
-                    rotationOffsetDegrees: rotationOffset
-                )
+                let cardSpread = index < cardSpreads.count ? cardSpreads[index] : spread
+                let placement = sharesPlacement
+                    ? sharedPlacement
+                    : TicketStampBundleLayout.placement(spread: cardSpread, count: count, screen: screen)
+                let ticket = placement.ticket
+                let scale = ticket.width / TicketStampBundleLayout.baseWidth
+                let clipsToVisibleWindow = cardSpread > 0.95
                 let isVisible = !clipsToVisibleWindow
-                    || TicketStampBundleLayout.isVisibleInOpenFanWindow(
-                        effectiveAngle: effectiveAngle,
-                        step: placement.step,
-                        visibleAngleMax: visibleAngleMax
+                    || TicketStampBundleLayout.isDrawnOnPhysicalScreen(
+                        index: index,
+                        count: count,
+                        focus: focus,
+                        placement: placement,
+                        screen: screen,
+                        rotationOffsetDegrees: rotationOffset
                     )
                 let lift = TicketStampBundleLayout.lift(index: index, focus: focus)
                 let pull = TicketStampBundleLayout.liftOffset(
@@ -281,16 +299,13 @@ struct TicketStampBundleDeckView: View {
                 .allowsHitTesting(isVisible)
                 .accessibilityAddTraits(inFront ? .isSelected : [])
                 .accessibilityHidden(!isVisible)
+                .offset(x: placement.frontOrigin.x, y: placement.frontOrigin.y)
                 .zIndex(
                     (inFront ? 1_000 : 0) + TicketStampBundleLayout.stackRank(index: index)
                 )
             }
         }
-        .frame(width: ticket.width, height: ticket.height, alignment: .topLeading)
-        .position(
-            x: placement.frontOrigin.x + ticket.width / 2,
-            y: placement.frontOrigin.y + ticket.height / 2
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var shownFocus: CGFloat {
@@ -481,16 +496,70 @@ struct TicketStampBundleDeckView: View {
             touch.didOpenHaptic = true
             fanOpenPulse += 1
         }
-        guard !touch.didAnimateOpen, spread < 0.98 else { return }
+        guard !touch.didAnimateOpen else { return }
+        let count = max(stamps.count, 1)
+        let visuals = (0..<count).map { index in
+            cardSpread(index: index, count: count, uniform: spread, live: true)
+        }
+        let maxVisual = visuals.max() ?? 0
+        guard maxVisual < 0.98 else { return }
         touch.didAnimateOpen = true
-        let animation: Animation = reduceMotion
-            ? .easeInOut(duration: 0.15)
-            : .spring(
-                response: TicketStampBundleLayout.openSpringResponse,
-                dampingFraction: TicketStampBundleLayout.openSpringDamping
-            )
-        withAnimation(animation) {
-            spread = 1
+
+        if reduceMotion {
+            motionGeneration += 1
+            openStartedAt = nil
+            spreadDrive = .uniform
+            closeMix = 1
+            withAnimation(.easeInOut(duration: 0.15)) {
+                spread = 1
+            }
+            return
+        }
+
+        if maxVisual < 0.02 {
+            motionGeneration += 1
+            let generation = motionGeneration
+            openStartedAt = Date()
+            spreadDrive = .opening
+            closeMix = 1
+            let finish = TicketStampBundleLayout.openStaggerFinish(count: count)
+            withAnimation(.linear(duration: finish)) {
+                spread = 1
+            } completion: {
+                guard motionGeneration == generation else { return }
+                guard case .opening = spreadDrive else { return }
+                openStartedAt = nil
+                spreadDrive = .uniform
+            }
+            return
+        }
+
+        motionGeneration += 1
+        let generation = motionGeneration
+        openStartedAt = nil
+        var hold = Transaction()
+        hold.disablesAnimations = true
+        withTransaction(hold) {
+            spreadDrive = .settling(from: visuals)
+            closeMix = 0
+        }
+        Task { @MainActor in
+            guard motionGeneration == generation else { return }
+            guard case .settling = spreadDrive else { return }
+            withAnimation(
+                .spring(
+                    response: TicketStampBundleLayout.openSpringResponse,
+                    dampingFraction: TicketStampBundleLayout.openSpringDamping
+                )
+            ) {
+                closeMix = 1
+                spread = 1
+            } completion: {
+                guard motionGeneration == generation else { return }
+                guard case .settling = spreadDrive else { return }
+                spreadDrive = .uniform
+                closeMix = 1
+            }
         }
     }
 
@@ -498,37 +567,104 @@ struct TicketStampBundleDeckView: View {
         guard pinnedSpread == nil, !playsSpreadDemo else { return }
         let newest = max(0, stamps.count - 1)
         let alreadyClosed = spread <= 0.001
+            && spreadDrive == .uniform
             && focusIndex == newest
             && abs(focusPosition - CGFloat(newest)) < 0.001
             && abs(liftedFocus - CGFloat(newest)) < 0.001
         fanSession = .closed
         guard !alreadyClosed else { return }
-        if animated {
-            let animation: Animation = reduceMotion
-                ? .easeInOut(duration: 0.15)
-                : .spring(
-                    response: TicketStampBundleLayout.closeSpringResponse,
-                    dampingFraction: TicketStampBundleLayout.closeSpringDamping
-                )
-            withAnimation(animation) {
-                spread = 0
+        if reduceMotion {
+            motionGeneration += 1
+            openStartedAt = nil
+            spreadDrive = .uniform
+            closeMix = 1
+            if animated {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    spread = 0
+                    fanRotationOffset = 0
+                } completion: {
+                    guard !touch.active else { return }
+                    snapFocusToNewest(newest)
+                }
                 fanRotationOffset = 0
-            } completion: {
-                guard !touch.active else { return }
                 snapFocusToNewest(newest)
+            } else {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    spread = 0
+                    fanRotationOffset = 0
+                    snapFocusToNewest(newest)
+                }
             }
-            if reduceMotion {
-                fanRotationOffset = 0
-                snapFocusToNewest(newest)
+            return
+        }
+        if animated {
+            let count = max(stamps.count, 1)
+            let from = (0..<count).map { index in
+                cardSpread(index: index, count: count, uniform: spread, live: true)
+            }
+            motionGeneration += 1
+            let generation = motionGeneration
+            openStartedAt = nil
+            var hold = Transaction()
+            hold.disablesAnimations = true
+            withTransaction(hold) {
+                spreadDrive = .closing(from: from)
+                closeMix = 1
+            }
+            let animation = Animation.spring(
+                response: TicketStampBundleLayout.closeSpringResponse,
+                dampingFraction: TicketStampBundleLayout.closeSpringDamping
+            )
+            Task { @MainActor in
+                guard motionGeneration == generation else { return }
+                guard case .closing = spreadDrive else { return }
+                withAnimation(animation) {
+                    closeMix = 0
+                    spread = 0
+                    fanRotationOffset = 0
+                } completion: {
+                    guard motionGeneration == generation else { return }
+                    guard case .closing = spreadDrive else { return }
+                    guard !touch.active else { return }
+                    spreadDrive = .uniform
+                    closeMix = 1
+                    snapFocusToNewest(newest)
+                }
             }
         } else {
+            motionGeneration += 1
+            openStartedAt = nil
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
+                spreadDrive = .uniform
+                closeMix = 1
                 spread = 0
                 fanRotationOffset = 0
                 snapFocusToNewest(newest)
             }
+        }
+    }
+
+    private func cardSpread(index: Int, count: Int, uniform: CGFloat, live: Bool) -> CGFloat {
+        guard live else { return uniform }
+        switch spreadDrive {
+        case .uniform:
+            return uniform
+        case .opening:
+            guard let openStartedAt else { return 0 }
+            let finish = max(TicketStampBundleLayout.openStaggerFinish(count: count), 0.0001)
+            let elapsed = Date().timeIntervalSince(openStartedAt)
+            let clock = CGFloat(min(1, max(0, elapsed / finish)))
+            return TicketStampBundleLayout.staggeredSpread(index: index, count: count, clock: clock)
+        case .closing(let from):
+            let base = index < from.count ? from[index] : uniform
+            return base * closeMix
+        case .settling(let from):
+            let base = index < from.count ? from[index] : uniform
+            return base + (1 - base) * closeMix
         }
     }
 
@@ -625,6 +761,13 @@ struct TicketStampBundleDeckView: View {
         selectionPulse += 1
         touch.lastHaptic = now
     }
+}
+
+private enum SpreadDrive: Equatable {
+    case uniform
+    case opening
+    case closing(from: [CGFloat])
+    case settling(from: [CGFloat])
 }
 
 private struct TouchTracking {
