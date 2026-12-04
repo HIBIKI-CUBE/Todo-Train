@@ -9,6 +9,12 @@
 import SwiftUI
 import UIKit
 
+/// 履歴の扇に指が乗っているあいだ true。親の body は読まない。
+@Observable
+final class HistoryFanTouchLock {
+    var touching = false
+}
+
 struct HistoryDayPager: View {
     let sessionsByDay: [String: [WorkSession]]
     let dayStrip: [Date]
@@ -21,7 +27,8 @@ struct HistoryDayPager: View {
     var onDelete: (WorkSession) -> Void
     var stripsByDay: [String: [DayClockStrip]] = [:]
     var bottomContentInset: CGFloat = 0
-    var bundleTouching: Bool = false
+    /// 扇を触っているあいだ、日送りを止める。ここでは `touching` を読まない。
+    var fanTouchLock: HistoryFanTouchLock = HistoryFanTouchLock()
 
     @Environment(\.calendar) private var calendar
 
@@ -64,7 +71,7 @@ struct HistoryDayPager: View {
             onDelete: onDelete,
             stripsByDay: stripsByDay,
             bottomContentInset: bottomContentInset,
-            bundleTouching: bundleTouching
+            fanTouchLock: fanTouchLock
         )
     }
 }
@@ -81,7 +88,7 @@ private struct HistoryDayInteractiveCanvas: View {
     var onDelete: (WorkSession) -> Void
     var stripsByDay: [String: [DayClockStrip]] = [:]
     var bottomContentInset: CGFloat = 0
-    var bundleTouching: Bool = false
+    var fanTouchLock: HistoryFanTouchLock = HistoryFanTouchLock()
 
     @Environment(\.calendar) private var calendar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -317,7 +324,7 @@ private struct HistoryDayInteractiveCanvas: View {
 
     private var pagePan: DeckHorizontalPanGesture {
         DeckHorizontalPanGesture(
-            isEnabled: !isPinching && !isSettlingPage && !bundleTouching,
+            isEnabled: !isPinching && !isSettlingPage && !fanTouchLock.touching,
             cancelsTouchesInView: true
         ) { x in
             dragX = x

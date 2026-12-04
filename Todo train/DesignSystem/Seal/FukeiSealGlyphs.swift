@@ -24,12 +24,19 @@ enum FukeiSealGlyphs {
 
 enum FukeiSealDate {
     /// 時刻は入れない。東京の暦日。
-    static func text(from date: Date) -> String {
+    private static let lock = NSLock()
+    private static let formatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = PunctualityJudgment.tokyoTimeZone
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yy.MM.dd"
+        return formatter
+    }()
+
+    static func text(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
         return formatter.string(from: date)
     }
 }

@@ -34,6 +34,7 @@ struct TicketStampBundleLayoutTests {
         liftOffsetDoesNotSlideHorizontallyIntoSafeRect()
         openFanMatchesHubWidthAndDrawsIntersectingCards()
         openStaggerStartsAtTheFrontAndCapsTheTotalDelay()
+        interpolatedPlacementMatchesPlacementAndFanCardCorners()
     }
 
     private func sampleExpanded() -> CGSize {
@@ -758,6 +759,107 @@ struct TicketStampBundleLayoutTests {
             bottomObstacle: 0,
             hubColumnWidth: width
         )
+    }
+
+    func interpolatedPlacementMatchesPlacementAndFanCardCorners() {
+        let screen = portraitScreen()
+        let count = 6
+        let closed = TicketStampBundleLayout.placement(spread: 0, count: count, screen: screen)
+        let opened = TicketStampBundleLayout.placement(spread: 1, count: count, screen: screen)
+        for spread in [CGFloat(0), 0.37, 1] {
+            let direct = TicketStampBundleLayout.placement(spread: spread, count: count, screen: screen)
+            let lerp = TicketStampBundleLayout.interpolatedPlacement(
+                spread: spread,
+                from: closed,
+                to: opened
+            )
+            #expect(abs(direct.ticket.width - lerp.ticket.width) < 0.01)
+            #expect(abs(direct.ticket.height - lerp.ticket.height) < 0.01)
+            #expect(abs(direct.radius - lerp.radius) < 0.01)
+            #expect(abs(direct.pivot.x - lerp.pivot.x) < 0.01)
+            #expect(abs(direct.pivot.y - lerp.pivot.y) < 0.01)
+            #expect(abs(direct.step - lerp.step) < 0.001)
+            #expect(abs(direct.frontOrigin.x - lerp.frontOrigin.x) < 0.01)
+            #expect(abs(direct.frontOrigin.y - lerp.frontOrigin.y) < 0.01)
+        }
+        let again = TicketStampBundleLayout.expandedStepDegrees(
+            ticketWidth: opened.ticket.width,
+            ticketHeight: opened.ticket.height
+        )
+        let first = TicketStampBundleLayout.expandedStepDegrees(
+            ticketWidth: opened.ticket.width,
+            ticketHeight: opened.ticket.height
+        )
+        #expect(again == first)
+
+        for index in [0, count - 1] {
+            for progress in [CGFloat(0), 1] {
+                let placement = TicketStampBundleLayout.placement(
+                    spread: progress,
+                    count: count,
+                    screen: screen
+                )
+                let transform = TicketStampBundleLayout.fanCardAffine(
+                    progress: progress,
+                    rotation: 12,
+                    lift: index == count - 1 ? 1 : 0,
+                    index: index,
+                    count: count,
+                    closed: closed,
+                    opened: opened
+                )
+                let openWidth = opened.ticket.width
+                let openHeight = opened.ticket.height
+                let scaleX = placement.ticket.width / openWidth
+                let scaleY = placement.ticket.height / openHeight
+                let angle = TicketStampBundleLayout.angle(
+                    index: index,
+                    count: count,
+                    step: placement.step
+                ) - 12 * Double(progress)
+                let liftAmount: CGFloat = index == count - 1 ? 1 : 0
+                let distance = placement.ticket.width * TicketStampBundleLayout.liftDistanceRatio * liftAmount
+                let theta = angle * .pi / 180
+                let pull = CGSize(
+                    width: -CGFloat(cos(theta)) * distance,
+                    height: -CGFloat(sin(theta)) * distance
+                )
+                let focusScale = TicketStampBundleLayout.liftFocusScale(for: liftAmount)
+                let corners = [
+                    CGPoint(x: 0, y: 0),
+                    CGPoint(x: openWidth, y: 0),
+                    CGPoint(x: 0, y: openHeight),
+                    CGPoint(x: openWidth, y: openHeight),
+                ]
+                for corner in corners {
+                    let mapped = corner.applying(transform)
+                    let ticketPoint = CGPoint(
+                        x: (corner.x - openWidth / 2) * scaleX + placement.ticket.width / 2,
+                        y: (corner.y - openHeight) * scaleY + placement.ticket.height
+                    )
+                    let rotated = TicketStampBundleLayout.rotate(
+                        ticketPoint,
+                        around: placement.pivot,
+                        degrees: angle
+                    )
+                    let pulled = CGPoint(x: rotated.x + pull.width, y: rotated.y + pull.height)
+                    let center = CGPoint(
+                        x: placement.ticket.width / 2,
+                        y: placement.ticket.height / 2
+                    )
+                    let scaled = CGPoint(
+                        x: center.x + focusScale * (pulled.x - center.x),
+                        y: center.y + focusScale * (pulled.y - center.y)
+                    )
+                    let expected = CGPoint(
+                        x: placement.frontOrigin.x + scaled.x,
+                        y: placement.frontOrigin.y + scaled.y
+                    )
+                    #expect(abs(mapped.x - expected.x) < 0.05)
+                    #expect(abs(mapped.y - expected.y) < 0.05)
+                }
+            }
+        }
     }
 
     private func portraitScreen() -> TicketStampBundleLayout.Screen {

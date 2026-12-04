@@ -399,7 +399,15 @@ enum TicketStampBundleLayout {
     }
 
     /// 開いたとき、1 枚奥の上の帯が見える最小角に少し足す。
+    /// 券面の大きさだけで決まる。同じ大きさは探索しない。
     static func expandedStepDegrees(ticketWidth: CGFloat, ticketHeight: CGFloat) -> Double {
+        let key = geometryKey(bits(ticketWidth), bits(ticketHeight))
+        return cachedGeometry(&expandedStepCache, key: key) {
+            expandedStepDegreesUncached(ticketWidth: ticketWidth, ticketHeight: ticketHeight)
+        }
+    }
+
+    private static func expandedStepDegreesUncached(ticketWidth: CGFloat, ticketHeight: CGFloat) -> Double {
         let margin = clearanceMargin(ticketHeight: ticketHeight)
         let ceiling = 36.0
         guard rearBandIsClear(
@@ -541,6 +549,31 @@ enum TicketStampBundleLayout {
             frontOrigin: CGPoint(
                 x: lerp(folded.x, opened.x, spread),
                 y: lerp(folded.y, opened.y, spread)
+            )
+        )
+    }
+
+    /// `placement(spread:)` と同じ。spread 0 と 1 を一度求めて、あいだは直線でつなぐ。
+    static func interpolatedPlacement(
+        spread: CGFloat,
+        from closed: Placement,
+        to opened: Placement
+    ) -> Placement {
+        let t = unit(spread)
+        return Placement(
+            ticket: CGSize(
+                width: lerp(closed.ticket.width, opened.ticket.width, t),
+                height: lerp(closed.ticket.height, opened.ticket.height, t)
+            ),
+            radius: lerp(closed.radius, opened.radius, t),
+            pivot: CGPoint(
+                x: lerp(closed.pivot.x, opened.pivot.x, t),
+                y: lerp(closed.pivot.y, opened.pivot.y, t)
+            ),
+            step: lerp(closed.step, opened.step, t),
+            frontOrigin: CGPoint(
+                x: lerp(closed.frontOrigin.x, opened.frontOrigin.x, t),
+                y: lerp(closed.frontOrigin.y, opened.frontOrigin.y, t)
             )
         )
     }
@@ -808,14 +841,24 @@ enum TicketStampBundleLayout {
     }
 
     private static func collapsedFrontOrigin(count: Int, screen: Screen) -> CGPoint {
-        let ticket = compactTicketSize()
-        let radius = ticket.width * compactRadiusRatio
-        let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
-        let step = compactStep(count: count)
-        let bounds = localStackBounds(ticket: ticket, pivot: pivot, step: step, count: max(count, 1))
-        let right = screen.width - max(screen.safeTrailing, safeMargin)
-        let bottom = screen.height - screen.safeBottom - max(0, screen.bottomObstacle) - bottomClearance
-        return CGPoint(x: right - bounds.maxX, y: bottom - bounds.maxY)
+        let key = geometryKey(
+            UInt64(max(count, 1)),
+            bits(screen.width),
+            bits(screen.height),
+            bits(screen.safeTrailing),
+            bits(screen.safeBottom),
+            bits(screen.bottomObstacle)
+        )
+        return cachedGeometry(&collapsedOriginCache, key: key) {
+            let ticket = compactTicketSize()
+            let radius = ticket.width * compactRadiusRatio
+            let pivot = pivot(ticketWidth: ticket.width, ticketHeight: ticket.height, radius: radius)
+            let step = compactStep(count: count)
+            let bounds = localStackBounds(ticket: ticket, pivot: pivot, step: step, count: max(count, 1))
+            let right = screen.width - max(screen.safeTrailing, safeMargin)
+            let bottom = screen.height - screen.safeBottom - max(0, screen.bottomObstacle) - bottomClearance
+            return CGPoint(x: right - bounds.maxX, y: bottom - bounds.maxY)
+        }
     }
 
     private static func expandedFrontOrigin(ticket: CGSize, screen: Screen) -> CGPoint {
@@ -833,20 +876,30 @@ enum TicketStampBundleLayout {
         step: Double,
         count: Int
     ) -> CGRect {
-        var rect = CGRect.null
-        let corners = ticketCorners(ticket)
         let count = max(count, 1)
-        for depth in 0..<count {
-            let angle = Double(depth) * step
-            for corner in corners {
-                let point = rotate(corner, around: pivot, degrees: angle)
-                rect = rect.union(CGRect(origin: point, size: .zero))
+        let key = geometryKey(
+            bits(ticket.width),
+            bits(ticket.height),
+            bits(pivot.x),
+            bits(pivot.y),
+            bits(step),
+            UInt64(count)
+        )
+        return cachedGeometry(&localStackBoundsCache, key: key) {
+            var rect = CGRect.null
+            let corners = ticketCorners(ticket)
+            for depth in 0..<count {
+                let angle = Double(depth) * step
+                for corner in corners {
+                    let point = rotate(corner, around: pivot, degrees: angle)
+                    rect = rect.union(CGRect(origin: point, size: .zero))
+                }
             }
+            if rect.isNull {
+                return CGRect(origin: .zero, size: ticket)
+            }
+            return rect
         }
-        if rect.isNull {
-            return CGRect(origin: .zero, size: ticket)
-        }
-        return rect
     }
 
     private static func ticketCorners(_ ticket: CGSize) -> [CGPoint] {
@@ -918,6 +971,109 @@ enum TicketStampBundleLayout {
             rect = rect.union(CGRect(origin: point, size: .zero))
         }
         return rect
+    }
+
+    /// 開いた券面の局所座標を、progress の扇の画面座標へ写す。
+    /// progress 0 と 1 は `placement` の券面と一致する。回転は progress に比例して入る。
+    static func fanCardAffine(
+        progress: CGFloat,
+        rotation: Double,
+        lift: CGFloat,
+        index: Int,
+        count: Int,
+        closed: Placement,
+        opened: Placement
+    ) -> CGAffineTransform {
+        let t = unit(progress)
+        let placement = interpolatedPlacement(spread: t, from: closed, to: opened)
+        let width = placement.ticket.width
+        let height = placement.ticket.height
+        let openWidth = max(opened.ticket.width, 0.001)
+        let openHeight = max(opened.ticket.height, 0.001)
+        let scaleX = width / openWidth
+        let scaleY = height / openHeight
+        let origin = placement.frontOrigin
+        let pivot = placement.pivot
+        let angle = angle(index: index, count: count, step: placement.step) - rotation * Double(t)
+        let liftAmount = min(1, max(0, lift))
+        let distance = width * liftDistanceRatio * liftAmount
+        let theta = angle * .pi / 180
+        let pull = CGSize(
+            width: -CGFloat(cos(theta)) * distance,
+            height: -CGFloat(sin(theta)) * distance
+        )
+        let focusScale = liftFocusScale(for: liftAmount)
+        let bottomCenter = CGPoint(x: openWidth / 2, y: openHeight)
+        let scaledTopLeft = CGPoint(
+            x: openWidth / 2 * (1 - scaleX),
+            y: openHeight * (1 - scaleY)
+        )
+        var transform = CGAffineTransform(translationX: -bottomCenter.x, y: -bottomCenter.y)
+            .concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY))
+            .concatenating(CGAffineTransform(translationX: bottomCenter.x, y: bottomCenter.y))
+        transform = transform.concatenating(
+            CGAffineTransform(
+                translationX: origin.x - scaledTopLeft.x,
+                y: origin.y - scaledTopLeft.y
+            )
+        )
+        let pivotScreen = CGPoint(x: origin.x + pivot.x, y: origin.y + pivot.y)
+        let radians = CGFloat(angle * .pi / 180)
+        transform = transform
+            .concatenating(CGAffineTransform(translationX: -pivotScreen.x, y: -pivotScreen.y))
+            .concatenating(CGAffineTransform(rotationAngle: radians))
+            .concatenating(CGAffineTransform(translationX: pivotScreen.x, y: pivotScreen.y))
+        transform = transform.concatenating(
+            CGAffineTransform(translationX: pull.width, y: pull.height)
+        )
+        let centerScreen = CGPoint(x: origin.x + width / 2, y: origin.y + height / 2)
+        transform = transform
+            .concatenating(CGAffineTransform(translationX: -centerScreen.x, y: -centerScreen.y))
+            .concatenating(CGAffineTransform(scaleX: focusScale, y: focusScale))
+            .concatenating(CGAffineTransform(translationX: centerScreen.x, y: centerScreen.y))
+        return transform
+    }
+
+    private static let geometryCacheLock = NSLock()
+    private static var expandedStepCache: [UInt64: Double] = [:]
+    private static var collapsedOriginCache: [UInt64: CGPoint] = [:]
+    private static var localStackBoundsCache: [UInt64: CGRect] = [:]
+
+    private static func bits(_ value: CGFloat) -> UInt64 {
+        Double(value).bitPattern
+    }
+
+    private static func bits(_ value: Double) -> UInt64 {
+        value.bitPattern
+    }
+
+    private static func geometryKey(_ parts: UInt64...) -> UInt64 {
+        var hasher = Hasher()
+        for part in parts {
+            hasher.combine(part)
+        }
+        return UInt64(bitPattern: Int64(hasher.finalize()))
+    }
+
+    private static func cachedGeometry<T>(
+        _ cache: inout [UInt64: T],
+        key: UInt64,
+        make: () -> T
+    ) -> T {
+        geometryCacheLock.lock()
+        if let hit = cache[key] {
+            geometryCacheLock.unlock()
+            return hit
+        }
+        geometryCacheLock.unlock()
+        let value = make()
+        geometryCacheLock.lock()
+        if cache.count > 64 {
+            cache.removeAll(keepingCapacity: true)
+        }
+        cache[key] = value
+        geometryCacheLock.unlock()
+        return value
     }
 
 }

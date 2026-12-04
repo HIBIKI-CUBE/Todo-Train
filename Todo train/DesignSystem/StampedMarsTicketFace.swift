@@ -55,10 +55,11 @@ struct StampedMarsTicketFace: View {
         }
         .frame(width: baseTicketSize.width, height: baseTicketSize.height)
         .background(MarsTicketSpec.paper)
-        .compositingGroup()
         .scaleEffect(scale, anchor: .bottom)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
+    }
+
+    var accessibilityLabelText: String {
+        accessibilityLabel
     }
 
     private var logLines: some View {
