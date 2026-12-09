@@ -20,4 +20,13 @@ enum DayKeyFormatting {
         formatter.dateFormat = "M月d日（E）"
         return formatter.string(from: date)
     }
+
+    /// `yyyy-MM-dd` を `MM/dd` にする。例: `2026-12-08` → `12/08`。
+    static func monthSlashDay(from dayKey: String) -> String? {
+        let parts = dayKey.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, (1...12).contains(parts[1]), (1...31).contains(parts[2]) else {
+            return nil
+        }
+        return String(format: "%02d/%02d", parts[1], parts[2])
+    }
 }

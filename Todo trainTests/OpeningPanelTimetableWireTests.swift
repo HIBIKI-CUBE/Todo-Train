@@ -259,6 +259,7 @@ private final class OpeningPanelWireHost {
     private var window: UIWindow?
 
     func install() {
+        enableAccessibilityAutomation()
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -314,6 +315,11 @@ private final class OpeningPanelWireHost {
                     walk(child)
                 }
             }
+            if let elements = object.accessibilityElements as? [NSObject] {
+                for child in elements {
+                    walk(child)
+                }
+            }
             let selector = NSSelectorFromString("_accessibilityUserTestingChildren")
             if object.responds(to: selector),
                let result = object.perform(selector)?.takeUnretainedValue() as? [NSObject] {
@@ -330,6 +336,21 @@ private final class OpeningPanelWireHost {
         }
         walk(root)
         return nodes
+    }
+
+    /// iOS 27 の SwiftUI は、自動化が有効なときだけアクセシビリティの要素を返す。
+    private func enableAccessibilityAutomation() {
+        typealias SetFlag = @convention(c) (Bool) -> Void
+        let names = [
+            "_AXSSetAutomationEnabled",
+            "_AXSApplicationAccessibilitySetEnabled",
+            "_AXSSetAccessibilityEnabled",
+        ]
+        guard let handle = dlopen(nil, RTLD_NOW) else { return }
+        for name in names {
+            guard let symbol = dlsym(handle, name) else { continue }
+            unsafeBitCast(symbol, to: SetFlag.self)(true)
+        }
     }
 }
 

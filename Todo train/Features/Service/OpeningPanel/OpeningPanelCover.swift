@@ -20,8 +20,11 @@ struct OpeningPanelCover: View {
     /// 運行中に開いた盤。MASTER は運行を始め直さない。
     var serviceAlreadyRunning = false
     var onServiceDayNeedsEnd: () -> Void
+    var onServiceEnded: (_ dayKey: String, _ startedAt: Date) -> Void = { _, _ in }
 
     @State private var panelState: OpeningPanelState?
+    @State private var showServiceEndBlocked = false
+    @State private var serviceEndBlockedMessage = ""
     @State private var ticketsModel = OpeningPanelTicketsModel()
     @State private var reserveGate = OpeningPanelReserveGate()
     @State private var commModel = OpeningPanelCommModel()
@@ -49,9 +52,11 @@ struct OpeningPanelCover: View {
                         OpeningPanelPhoneWindow(reading: phone, powered: panelState.isPowered)
                     },
                     master: {
-                        MasterModule(state: panelState) {
-                            panelState.pressMaster()
-                        }
+                        MasterModule(
+                            state: panelState,
+                            onPress: { pressMasterKey(panelState) },
+                            onHoldOff: { holdMasterOff(panelState) }
+                        )
                     },
                     clock: {
                         ClockModule(state: panelState)
@@ -248,6 +253,11 @@ struct OpeningPanelCover: View {
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
             refreshPhone()
         }
+        .alert("運行を終了できません", isPresented: $showServiceEndBlocked) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(serviceEndBlockedMessage)
+        }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .task {
@@ -262,6 +272,7 @@ struct OpeningPanelCover: View {
                 ticketCount: model.rows.count,
                 reduceMotion: reduceMotion,
                 serviceAlreadyRunning: serviceAlreadyRunning,
+                startsPowered: serviceAlreadyRunning,
                 onStartService: beginServiceFromMaster,
                 onCommitSequence: { model.commitSequenceOrder(in: context) },
                 onAbandonSequence: { model.abandonSequence() },
@@ -520,6 +531,29 @@ struct OpeningPanelCover: View {
                 }
             )
             reserveGate.end(generation)
+        }
+    }
+
+    private func pressMasterKey(_ state: OpeningPanelState) {
+        if state.isPowered {
+            state.rejectTouch()
+        } else {
+            state.pressMaster()
+        }
+    }
+
+    private func holdMasterOff(_ state: OpeningPanelState) {
+        guard state.isPowered else { return }
+        switch OpeningPanelServiceEnd.perform(sessionManager: sessionManager) {
+        case .blocked(let message):
+            state.rejectTouch()
+            serviceEndBlockedMessage = message
+            showServiceEndBlocked = true
+        case .noService:
+            state.pressMaster()
+        case .ended(let dayKey, let startedAt):
+            state.pressMaster()
+            onServiceEnded(dayKey, startedAt)
         }
     }
 

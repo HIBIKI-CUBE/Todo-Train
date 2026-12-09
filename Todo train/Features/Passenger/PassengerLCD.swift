@@ -129,23 +129,6 @@ struct PassengerOfferInset: View {
     }
 }
 
-struct PassengerFocusBand: View {
-    @Environment(SessionManager.self) private var sessionManager
-
-    var body: some View {
-        switch sessionManager.passengerChrome {
-        case .soon(let interval):
-            PassengerFocusSoon(interval: interval)
-        case .offer(let interval, let collapsed):
-            PassengerFocusOffer(interval: interval, collapsed: collapsed) {
-                sessionManager.boardPassenger()
-            }
-        default:
-            EmptyView()
-        }
-    }
-}
-
 struct PassengerCabinCover: View {
     @Environment(SessionManager.self) private var sessionManager
 
@@ -474,72 +457,6 @@ private struct PassengerHubSoon: View {
         .padding(.vertical, TrainTheme.Space.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct PassengerFocusSoon: View {
-    var interval: PassengerInterval
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: TrainTheme.Space.sm) {
-            Text(PassengerCopy.soon)
-                .font(.system(size: 15, weight: .bold))
-            Text(interval.title)
-                .font(.system(size: 15, weight: .semibold))
-                .lineLimit(1)
-            Spacer(minLength: TrainTheme.Space.sm)
-            Text(PassengerTimeRange.string(start: interval.startsAt, end: interval.endsAt))
-                .font(.system(size: 13, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(FocusPanel.muted)
-        }
-        .modifier(PassengerFocusBandChrome())
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct PassengerFocusOffer: View {
-    var interval: PassengerInterval
-    var collapsed: Bool
-    var onBoard: () -> Void
-
-    var body: some View {
-        HStack(alignment: .center, spacing: TrainTheme.Space.md) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(collapsed ? PassengerCopy.boardLate : PassengerCopy.now)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(FocusPanel.muted)
-                Text(interval.title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button(action: onBoard) {
-                Text(PassengerCopy.board)
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .padding(.horizontal, TrainTheme.Space.xs)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(TrainTheme.rail)
-            .accessibilityLabel(PassengerCopy.board)
-        }
-        .modifier(PassengerFocusBandChrome())
-    }
-}
-
-private struct PassengerFocusBandChrome: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .foregroundStyle(FocusPanel.ink)
-            .padding(.horizontal, 14)
-            .padding(.vertical, TrainTheme.Space.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(FocusPanel.fill)
-            .overlay(alignment: .bottom) {
-                FocusControlDivider()
-            }
     }
 }
 

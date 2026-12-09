@@ -10,7 +10,9 @@ import SwiftUI
 struct MasterModule: View {
     var state: OpeningPanelState
     var onPress: () -> Void
+    var onHoldOff: (() -> Void)? = nil
 
+    @Environment(\.openingPanelMasterHold) private var hold
     @State private var keyDegrees: Double = -45
     @State private var keyStepTask: Task<Void, Never>?
 
@@ -31,13 +33,16 @@ struct MasterModule: View {
             keyDegrees: keyDegrees,
             litLEDCount: litLEDCount,
             standbyAvailable: !state.isPowered,
-            onPress: onPress
+            onPress: onPress,
+            onHoldOff: onHoldOff
         )
         .animation(nil, value: keyDegrees)
         .onAppear {
             keyDegrees = state.isPowered ? 45 : -45
+            hold.powered = state.isPowered
         }
         .onChange(of: state.isPowered) { _, isPowered in
+            hold.powered = isPowered
             runKeySteps(poweringOn: isPowered)
         }
     }
