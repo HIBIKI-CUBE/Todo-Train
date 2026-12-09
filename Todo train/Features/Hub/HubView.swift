@@ -562,7 +562,8 @@ struct HubView: View {
                     arrivalGapBanner
                     departureBoard(
                         reservations: reservations,
-                        isLandscapeLifted: isLandscapeLifted || landscapeDeparture != nil
+                        isLandscapeLifted: isLandscapeLifted || landscapeDeparture != nil,
+                        frameSpace: .named("hubLeftColumn")
                     )
                     .frame(width: columns.boardWidth)
                     .padding(.leading, HubLandscapeLayout.boardLeading)
@@ -575,6 +576,7 @@ struct HubView: View {
                 }
                 .padding(.bottom, TrainTheme.Space.lg)
             }
+            .coordinateSpace(.named("hubLeftColumn"))
             .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted || landscapeDeparture != nil)
             .opacity(isLandscapeLifted ? 0 : 1)
             .animation(.easeInOut(duration: 0.18), value: isLandscapeLifted)
@@ -661,7 +663,8 @@ struct HubView: View {
     private func departureBoard(
         reservations: [Ticket],
         isLandscapeLifted: Bool = false,
-        reserveEnabled: Bool = true
+        reserveEnabled: Bool = true,
+        frameSpace: CoordinateSpace = .named(HubTicketCanvas.spaceName)
     ) -> some View {
         HubDepartureBoard(
             reservations: reservations,
@@ -684,7 +687,7 @@ struct HubView: View {
                 Color.clear
                     .preference(
                         key: DepartureBoardFrameKey.self,
-                        value: geo.frame(in: .named(HubTicketCanvas.spaceName))
+                        value: geo.frame(in: frameSpace)
                     )
                     .allowsHitTesting(false)
             }
@@ -692,7 +695,12 @@ struct HubView: View {
         .onPreferenceChange(DepartureBoardFrameKey.self) { frame in
             // 予約層と、横持ちで持ち上げたあいだは枠を固定する。左へ 28pt ずれた値を書かない。
             if !frame.isNull, !isReservationLayerMounted, !isLandscapeLifted {
-                boardFrameCache.rect = frame
+                boardFrameCache.rect = frameSpace == .named("hubLeftColumn")
+                    ? ReservationFlowLayout.Landscape.boardCanvasFrame(
+                        frameInLeftColumn: frame,
+                        leftColumnOriginInCanvas: .zero
+                    )
+                    : frame
             }
         }
         .opacity(isReservationLayerMounted ? 0 : 1)
