@@ -3,6 +3,7 @@
 //  Todo train
 //
 
+import os
 import QuartzCore
 import SwiftUI
 import TodoTrainTicketUI
@@ -624,6 +625,7 @@ struct ReservationModeLayer: View {
     let onReserveTicket: (Ticket, Int) -> ReservationFlowModel.ReserveAttemptResult
     let onRemoveReservation: (Ticket) -> [Ticket]
     let landscapeColumns: HubLandscapeLayout.Columns?
+    let canvasOriginInGlobal: CGPoint?
 
     @State private var model: ReservationFlowModel
     /// 選んだ入れる位置（行のあいだの番号）。nil は末尾。入れたあとと、予約モードを出たときに末尾へ戻る。
@@ -643,7 +645,8 @@ struct ReservationModeLayer: View {
         onToggleReserve: @escaping () -> Void,
         onReserveTicket: @escaping (Ticket, Int) -> ReservationFlowModel.ReserveAttemptResult,
         onRemoveReservation: @escaping (Ticket) -> [Ticket],
-        landscapeColumns: HubLandscapeLayout.Columns? = nil
+        landscapeColumns: HubLandscapeLayout.Columns? = nil,
+        canvasOriginInGlobal: CGPoint? = nil
     ) {
         self.isReserving = isReserving
         self.stackTickets = stackTickets
@@ -658,6 +661,7 @@ struct ReservationModeLayer: View {
         self.onReserveTicket = onReserveTicket
         self.onRemoveReservation = onRemoveReservation
         self.landscapeColumns = landscapeColumns
+        self.canvasOriginInGlobal = canvasOriginInGlobal
         // 最初の 1 フレームから切符を並べる。onAppear で後から差すと、初回だけ状態の変化が描画に乗らない。
         _model = State(initialValue: ReservationFlowModel(tickets: stackTickets))
         // 掲示板の高さは本物の掲示板の枠から始める。あとから測り直して投入口の位置が動くのを避ける。
@@ -1127,14 +1131,20 @@ extension ReservationModeLayer {
     private func landscapeBody(columns: HubLandscapeLayout.Columns) -> some View {
         GeometryReader { geo in
             let overlaySize = geo.size
-            let overlayInCanvas = geo.frame(in: .named(HubTicketCanvas.spaceName))
+            let overlayInCanvas: CGRect = {
+                if let origin = canvasOriginInGlobal {
+                    return ReservationFlowLayout.Landscape.overlayInCanvas(
+                        overlayInGlobal: geo.frame(in: .global),
+                        canvasOriginInGlobal: origin
+                    )
+                }
+                return geo.frame(in: .named(HubTicketCanvas.spaceName))
+            }()
             let boardStart: CGRect = {
                 if !boardFrameInCanvas.isNull, boardFrameInCanvas.width > 1, boardFrameInCanvas.height > 1 {
-                    return CGRect(
-                        x: boardFrameInCanvas.minX - overlayInCanvas.minX,
-                        y: boardFrameInCanvas.minY - overlayInCanvas.minY,
-                        width: boardFrameInCanvas.width,
-                        height: boardFrameInCanvas.height
+                    return ReservationFlowLayout.Landscape.localRect(
+                        boardFrameInCanvas,
+                        overlayInCanvas: overlayInCanvas
                     )
                 }
                 return CGRect(
@@ -1156,10 +1166,11 @@ extension ReservationModeLayer {
             let slitTrailingX = ReservationFlowLayout.Landscape.slitTrailingX(boardTrailingX: boardTrailingX)
             let slotTrailingX = ReservationFlowLayout.Landscape.slotTrailingX(boardTrailingX: boardTrailingX)
             let flowCenter = CGPoint(
-                x: ReservationFlowLayout.Landscape.flowCenterX(
+                x: ReservationFlowLayout.Landscape.flowCenterLocalX(
                     columnsLeft: columns.left,
-                    columnsRight: columns.right
-                ) - overlayInCanvas.minX,
+                    columnsRight: columns.right,
+                    overlayInCanvas: overlayInCanvas
+                ),
                 y: boardTopY + boardHeight / 2
             )
             let stackWidth = deckContainerWidth > 1 ? deckContainerWidth : columns.right
@@ -1240,6 +1251,10 @@ extension ReservationModeLayer {
             .frame(width: overlaySize.width, height: overlaySize.height, alignment: .topLeading)
             .animation(ReservationMotion.toggle, value: isReserving)
             .onAppear {
+                #if DEBUG
+                Logger(subsystem: Bundle.main.bundleIdentifier ?? "TodoTrain", category: "ReservationLandscape")
+                    .info("boardFrameInCanvas=\(String(describing: boardFrameInCanvas), privacy: .public) boardStart=\(String(describing: boardStart), privacy: .public) boardTopY=\(boardTopY, privacy: .public) boardHeight=\(boardHeight, privacy: .public) overlayInCanvas=\(String(describing: overlayInCanvas), privacy: .public) overlaySize=\(String(describing: overlaySize), privacy: .public) overlayGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) canvasOriginInGlobal=\(String(describing: canvasOriginInGlobal), privacy: .public) flowCenter=\(String(describing: flowCenter), privacy: .public) isReserving=\(isReserving, privacy: .public)")
+                #endif
                 model.updateGeometry(slitCenterY: slitCenterX, flowCenterY: flowCenter.x)
             }
             .onChange(of: slitCenterX) { _, nextSlit in
@@ -1249,6 +1264,10 @@ extension ReservationModeLayer {
                 model.updateGeometry(slitCenterY: slitCenterX, flowCenterY: nextCenter)
             }
             .onChange(of: isReserving) { _, reserving in
+                #if DEBUG
+                Logger(subsystem: Bundle.main.bundleIdentifier ?? "TodoTrain", category: "ReservationLandscape")
+                    .info("boardFrameInCanvas=\(String(describing: boardFrameInCanvas), privacy: .public) boardStart=\(String(describing: boardStart), privacy: .public) boardTopY=\(boardTopY, privacy: .public) boardHeight=\(boardHeight, privacy: .public) overlayInCanvas=\(String(describing: overlayInCanvas), privacy: .public) overlaySize=\(String(describing: overlaySize), privacy: .public) overlayGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) canvasOriginInGlobal=\(String(describing: canvasOriginInGlobal), privacy: .public) flowCenter=\(String(describing: flowCenter), privacy: .public) isReserving=\(isReserving, privacy: .public)")
+                #endif
                 requestedInsert = nil
                 if reserving {
                     model.prepareForEntry(tickets: stackTickets)

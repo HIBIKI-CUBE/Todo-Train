@@ -54,6 +54,7 @@ struct HubView: View {
     @State private var reservationDeckWidth: CGFloat = 0
     @State private var topBarTopInWindow: CGFloat = 54
     @State private var reservationOccupancyMarks: [TimetableOccupancyMark] = []
+    @State private var reservationCanvasOriginInGlobal: CGPoint?
     /// 予約中も駅名標の段の高さを保つ。0 のままならまだ測っていない。
     @State private var serviceHeaderHeight: CGFloat = 0
     /// MASTER の押し続けで終わった運行日。まとめを閉じたら捨てる。
@@ -205,6 +206,11 @@ struct HubView: View {
                 }
             }
             .coordinateSpace(.named(HubTicketCanvas.spaceName))
+            .onGeometryChange(for: CGPoint.self) { proxy in
+                proxy.frame(in: .global).origin
+            } action: { origin in
+                reservationCanvasOriginInGlobal = origin
+            }
             .background {
                 ReservationChromeBridge(isReserving: reservationHidesChrome) { topY in
                     topBarTopInWindow = topY
@@ -443,7 +449,8 @@ struct HubView: View {
                     clearReservation(ticket)
                     return stackTickets
                 },
-                landscapeColumns: reservationLandscapeColumns
+                landscapeColumns: reservationLandscapeColumns,
+                canvasOriginInGlobal: reservationCanvasOriginInGlobal
             )
         }
     }
