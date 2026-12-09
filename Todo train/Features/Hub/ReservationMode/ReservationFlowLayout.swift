@@ -157,3 +157,92 @@ enum ReservationFlowLayout {
         }
     }
 }
+
+extension ReservationFlowLayout {
+    /// 横持ちの予約。切符は回さない。物理へ渡す前に、画面の x と y を入れ替える。
+    enum Landscape {
+        static let slotPlateWidth: CGFloat = 46
+        static let slitLeadingOffset: CGFloat = 19
+        static let hintGapBelowBoard: CGFloat = 8
+
+        static func canonical(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: p.y, y: p.x)
+        }
+
+        static func canonical(_ s: CGSize) -> CGSize {
+            CGSize(width: s.height, height: s.width)
+        }
+
+        static func canonical(_ r: CGRect) -> CGRect {
+            CGRect(x: r.minY, y: r.minX, width: r.height, height: r.width)
+        }
+
+        static func slitCenterX(boardTrailingX: CGFloat) -> CGFloat {
+            boardTrailingX + slitLeadingOffset + ReservationFlowLayout.slitHeight / 2
+        }
+
+        static func slitTrailingX(boardTrailingX: CGFloat) -> CGFloat {
+            boardTrailingX + slitLeadingOffset + ReservationFlowLayout.slitHeight
+        }
+
+        static func slotTrailingX(boardTrailingX: CGFloat) -> CGFloat {
+            boardTrailingX + slotPlateWidth
+        }
+
+        static func flowCenterX(columnsLeft: CGFloat, columnsRight: CGFloat) -> CGFloat {
+            columnsLeft + columnsRight / 2
+        }
+
+        static func hintTopY(boardBottomY: CGFloat) -> CGFloat {
+            boardBottomY + hintGapBelowBoard
+        }
+
+        static func slitTop(plateHeight: CGFloat) -> CGFloat {
+            (plateHeight - ReservationFlowLayout.slitWidth) / 2
+        }
+
+        /// 正の角度は上の辺が奥へ行く。中央から離れた側の辺が手前に来る。
+        static func tiltDegrees(distance d: CGFloat) -> Double {
+            Double(min(max(d, -1), 1)) * ReservationFlowLayout.maxYawDegrees
+        }
+
+        struct CardPose: Equatable {
+            var offsetY: CGFloat
+            var scaleFactor: CGFloat
+            var tiltDegrees: Double
+            var zIndex: Double
+        }
+
+        static func cardPose(distance d: CGFloat) -> CardPose {
+            let portrait = ReservationFlowLayout.cardPose(distance: d)
+            return CardPose(
+                offsetY: portrait.offsetX,
+                scaleFactor: portrait.scaleFactor,
+                tiltDegrees: tiltDegrees(distance: d),
+                zIndex: portrait.zIndex
+            )
+        }
+
+        static func centerCardRect(centerX: CGFloat, centerY: CGFloat) -> CGRect {
+            CGRect(
+                x: centerX - ReservationFlowLayout.rotatedHeight / 2,
+                y: centerY - ReservationFlowLayout.rotatedWidth / 2,
+                width: ReservationFlowLayout.rotatedHeight,
+                height: ReservationFlowLayout.rotatedWidth
+            )
+        }
+
+        static func projectedCardRect(distance d: CGFloat, centerX: CGFloat, centerY: CGFloat) -> CGRect {
+            let pose = cardPose(distance: d)
+            let tiltRadians = pose.tiltDegrees * .pi / 180
+            let width = ReservationFlowLayout.rotatedHeight * pose.scaleFactor
+            let height = ReservationFlowLayout.rotatedWidth * pose.scaleFactor * CGFloat(cos(tiltRadians))
+            return CGRect(
+                x: centerX - width / 2,
+                y: centerY + pose.offsetY - height / 2,
+                width: width,
+                height: height
+            )
+        }
+    }
+}
