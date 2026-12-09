@@ -193,6 +193,31 @@ extension ReservationFlowLayout {
             columnsLeft + columnsRight / 2
         }
 
+        /// 層の枠（グローバル座標）と、キャンバス原点（グローバル座標）から、層の枠をキャンバス座標で返す。
+        static func overlayInCanvas(overlayInGlobal: CGRect, canvasOriginInGlobal: CGPoint) -> CGRect {
+            CGRect(
+                x: overlayInGlobal.minX - canvasOriginInGlobal.x,
+                y: overlayInGlobal.minY - canvasOriginInGlobal.y,
+                width: overlayInGlobal.width,
+                height: overlayInGlobal.height
+            )
+        }
+
+        /// キャンバス座標の枠を、層のローカル座標へ移す。大きさは変えない。
+        static func localRect(_ canvasRect: CGRect, overlayInCanvas: CGRect) -> CGRect {
+            CGRect(
+                x: canvasRect.minX - overlayInCanvas.minX,
+                y: canvasRect.minY - overlayInCanvas.minY,
+                width: canvasRect.width,
+                height: canvasRect.height
+            )
+        }
+
+        /// 切符の流れの中心 x（層のローカル座標）。右カラムの切符の中心と同じ位置。
+        static func flowCenterLocalX(columnsLeft: CGFloat, columnsRight: CGFloat, overlayInCanvas: CGRect) -> CGFloat {
+            flowCenterX(columnsLeft: columnsLeft, columnsRight: columnsRight) - overlayInCanvas.minX
+        }
+
         static func hintTopY(boardBottomY: CGFloat) -> CGFloat {
             boardBottomY + hintGapBelowBoard
         }

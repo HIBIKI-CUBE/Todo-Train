@@ -320,6 +320,86 @@ struct ReservationLandscapeTests {
         #expect(abs(resisted - (-108)) < tolerance)
     }
 
+    // MARK: - Global Canvas Alignment
+
+    @Test func overlayInCanvas_mapsLayerGlobalFrameThroughCanvasOrigin() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlay = layout.overlayInCanvas(
+            overlayInGlobal: CGRect(x: 0, y: 0, width: 956, height: 440),
+            canvasOriginInGlobal: CGPoint(x: 62, y: 32)
+        )
+        #expect(overlay.minX == -62)
+        #expect(overlay.minY == -32)
+    }
+
+    @Test func localRect_boardMatchesHubMeasuredFrameOnScreen() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayInCanvas = layout.overlayInCanvas(
+            overlayInGlobal: CGRect(x: 0, y: 0, width: 956, height: 440),
+            canvasOriginInGlobal: CGPoint(x: 62, y: 32)
+        )
+        let boardFrameInCanvas = CGRect(x: 30, y: 8, width: 378, height: 230)
+        let boardStart = layout.localRect(boardFrameInCanvas, overlayInCanvas: overlayInCanvas)
+        #expect(boardStart.minX == 92)
+        #expect(boardStart.width == 378)
+        #expect(boardStart.height == 230)
+    }
+
+    @Test func flowCenterLocalX_matchesRightColumnTicketMidX() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayInCanvas = layout.overlayInCanvas(
+            overlayInGlobal: CGRect(x: 0, y: 0, width: 956, height: 440),
+            canvasOriginInGlobal: CGPoint(x: 62, y: 32)
+        )
+        let columns = HubLandscapeLayout.columns(availableWidth: 832, compactHeight: true)
+        #expect(columns != nil)
+        let left = columns!.left
+        let right = columns!.right
+        #expect(layout.flowCenterLocalX(
+            columnsLeft: left,
+            columnsRight: right,
+            overlayInCanvas: overlayInCanvas
+        ) == 693)
+
+        let ticketID = UUID()
+        let deckFrame = CGRect(x: left, y: 0, width: right, height: 400)
+        let slotMidXCanvas = TrainLayout.slotFrames(
+            deckFrame: deckFrame,
+            orderedIDs: [ticketID]
+        )[ticketID]!.midX
+        #expect(slotMidXCanvas == 631)
+        let slotMidXLocal = slotMidXCanvas - overlayInCanvas.minX
+        #expect(slotMidXLocal == 693)
+    }
+
+    @Test func localRect_boardAndFlowCenter_holdWithZeroSafeAreaInset() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayInCanvas = layout.overlayInCanvas(
+            overlayInGlobal: CGRect(x: 0, y: 0, width: 956, height: 440),
+            canvasOriginInGlobal: CGPoint(x: 0, y: 32)
+        )
+        let boardFrameInCanvas = CGRect(x: 30, y: 8, width: 378, height: 230)
+        let boardStart = layout.localRect(boardFrameInCanvas, overlayInCanvas: overlayInCanvas)
+        #expect(boardStart.minX == 30)
+        #expect(boardStart.width == 378)
+        #expect(boardStart.height == 230)
+
+        let columnsLeft: CGFloat = 348
+        let columnsRight: CGFloat = 402
+        let flowLocal = layout.flowCenterLocalX(
+            columnsLeft: columnsLeft,
+            columnsRight: columnsRight,
+            overlayInCanvas: overlayInCanvas
+        )
+        let ticketID = UUID()
+        let deckFrame = CGRect(x: columnsLeft, y: 0, width: columnsRight, height: 400)
+        let slotMidXCanvas = TrainLayout.slotFrames(
+            deckFrame: deckFrame,
+            orderedIDs: [ticketID]
+        )[ticketID]!.midX
+        #expect(slotMidXCanvas - overlayInCanvas.minX == flowLocal)
+    }
+
     @Test func tappedSideIndex_usesCanonicalScreenPoints() {
         #expect(
             ReservationGestureRules.tappedSideIndex(
