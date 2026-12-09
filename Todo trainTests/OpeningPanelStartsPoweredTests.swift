@@ -117,6 +117,28 @@ struct OpeningPanelStartsPoweredTests {
         #expect(!hold.isPressing)
         #expect(hold.progress == 0)
     }
+
+    @Test func holdingMasterOffForASecondStillTurnsPowerOn() {
+        let state = OpeningPanelState(
+            scheduler: StartsPoweredScheduler(),
+            feedback: OpeningPanelFeedbackSilent()
+        )
+        let hold = OpeningPanelMasterHold()
+        hold.powered = state.isPowered
+        hold.beginPress(powered: hold.powered)
+        #expect(!state.isPowered)
+        #expect(!hold.showsRing)
+        #expect(OpeningPanelMasterHold.progress(elapsed: 1.2, holdSeconds: 1) == 1)
+
+        let suppressRelease = OpeningPanelMasterHold.suppressesFollowingTap(powered: hold.powered)
+        #expect(!suppressRelease)
+        if !suppressRelease {
+            state.pressMaster()
+        }
+        hold.endPress()
+        #expect(state.isPowered)
+        #expect(state.serviceStarted)
+    }
 }
 
 @MainActor

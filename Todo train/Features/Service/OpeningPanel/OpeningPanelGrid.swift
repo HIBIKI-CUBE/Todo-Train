@@ -1063,7 +1063,7 @@ private struct OpeningPanelHitOverlay: View {
                         masterPressing(isPressing)
                     },
                     perform: {
-                        suppressMasterTap = true
+                        suppressMasterTap = OpeningPanelMasterHold.suppressesFollowingTap(powered: hold.powered)
                         actions.performHold(.master)
                     }
                 )

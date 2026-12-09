@@ -15,10 +15,13 @@ final class OpeningPanelMasterHold {
     var progress: Double = 0
     /// 盤の電源。輪を出すかは押し始めの値だけを見る。
     var powered = false
-    /// 押し続けが成立したあとの指離れを、短い押しとして扱わない。
-    var suppressNextTap = false
 
     var showsRing: Bool { isPressing }
+
+    /// 押し続けが成立した指離れを、短い押しとして捨てる。押し始めに電源が入っていたときだけ。
+    static func suppressesFollowingTap(powered: Bool) -> Bool {
+        powered
+    }
 
     static func progress(elapsed: TimeInterval, holdSeconds: TimeInterval = 1) -> Double {
         guard holdSeconds > 0 else { return elapsed > 0 ? 1 : 0 }
