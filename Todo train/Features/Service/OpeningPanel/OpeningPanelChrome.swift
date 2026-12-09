@@ -391,6 +391,9 @@ struct OpeningPanelMasterAssembly: View {
     var litLEDCount: Int = 0
     var standbyAvailable = true
     var onPress: () -> Void = {}
+    var onHoldOff: (() -> Void)? = nil
+
+    @Environment(\.openingPanelMasterHold) private var hold
 
     private typealias Palette = OpeningPanelTokens.Palette
 
@@ -407,10 +410,11 @@ struct OpeningPanelMasterAssembly: View {
                 }
             }
             .buttonStyle(.plain)
-            .openingPanelAction(.master, perform: onPress)
+            .openingPanelAction(.master, hold: onHoldOff, perform: onPress)
             .frame(maxWidth: .infinity)
             .accessibilityLabel(powered ? "MASTER ON" : "MASTER OFF")
-            .accessibilityHint("運行の電源を入れます")
+            .accessibilityHint(powered ? "1 秒押し続けると運行を終えます" : "運行の電源を入れます")
+            .modifier(MasterOffAccessibility(enabled: powered, action: onHoldOff))
             powerRow
         }
         .padding(EdgeInsets(top: 8, leading: 7, bottom: 6, trailing: 7))
@@ -463,6 +467,18 @@ struct OpeningPanelMasterAssembly: View {
                 .rotationEffect(.degrees(keyDegrees))
         }
         .frame(width: 52, height: 52)
+        .overlay {
+            if hold.isPressing {
+                Circle()
+                    .trim(from: 0, to: hold.progress)
+                    .stroke(
+                        Palette.amberSolid,
+                        style: StrokeStyle(lineWidth: 3, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 56, height: 56)
+            }
+        }
     }
 
     private var blade: some View {
@@ -530,6 +546,21 @@ struct OpeningPanelMasterAssembly: View {
     private func ledColor(_ index: Int) -> Color {
         guard powered else { return Palette.lampOff }
         return index < litLEDCount ? Palette.amber : Palette.amberDim
+    }
+}
+
+private struct MasterOffAccessibility: ViewModifier {
+    var enabled: Bool
+    var action: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(named: "運行終了") {
+                action?()
+            }
+        } else {
+            content
+        }
     }
 }
 

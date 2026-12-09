@@ -320,6 +320,7 @@ final class OpeningPanelState {
         ticketCount: Int = 0,
         reduceMotion: Bool = false,
         serviceAlreadyRunning: Bool = false,
+        startsPowered: Bool = false,
         onStartService: @escaping () -> Void = {},
         onCommitSequence: @escaping () -> Void = {},
         onAbandonSequence: @escaping () -> Void = {},
@@ -334,6 +335,31 @@ final class OpeningPanelState {
         self.onCommitSequence = onCommitSequence
         self.onAbandonSequence = onAbandonSequence
         self.onShowHub = onShowHub
+        if startsPowered {
+            adoptSettledPower()
+        }
+    }
+
+    /// 運行中に開いた盤。起動の流れと音は挟まず、通常の ON が終わったあとの計器にする。
+    private func adoptSettledPower() {
+        isPowered = true
+        serviceStarted = true
+        lampCheck = .done
+        powerLEDCount = OpeningPanelTiming.ledCount
+        powerSettled = true
+        locks = [.master, .clock, .timetable, .tickets]
+        checkSteps[.master] = 0
+        clockStage = .live
+        confirmation[.clock] = .confirmed
+        checkSteps[.clock] = OpeningPanelTiming.checkBlinkLast
+        timetableStage = .drawn
+        confirmation[.timetable] = .confirmed
+        checkSteps[.timetable] = OpeningPanelTiming.checkBlinkLast
+        ticketsStage = .shown(max(0, ticketCount))
+        ticketGrowthStep = OpeningPanelTiming.ticketGrowthSteps
+        confirmation[.tickets] = .confirmed
+        checkSteps[.tickets] = OpeningPanelTiming.checkBlinkLast
+        isReady = true
     }
 
     func confirmation(of module: OpeningPanelModuleID) -> OpeningPanelConfirmation {

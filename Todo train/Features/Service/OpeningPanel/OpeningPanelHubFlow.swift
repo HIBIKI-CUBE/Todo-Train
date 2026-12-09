@@ -2,7 +2,7 @@
 //  OpeningPanelHubFlow.swift
 //  Todo train
 //
-//  Hub から盤を出すときの分岐。`requestStartService()` は盤を出すだけ。
+//  Hub から盤を出すときの分岐。入口は「運行管理」。
 //
 
 import Foundation
@@ -46,6 +46,31 @@ enum OpeningPanelServiceStart {
             return .alreadyActive
         } catch {
             return .failed
+        }
+    }
+}
+
+enum OpeningPanelServiceEnd {
+    enum Result: Equatable {
+        case ended(dayKey: String, startedAt: Date)
+        case blocked(message: String)
+        case noService
+    }
+
+    /// 終了前に開いている運行日を控え、`endService()` の既存のガードに任せる。
+    static func perform(sessionManager: SessionManager) -> Result {
+        let dayKey = sessionManager.activeServiceDay?.calendarDayKey
+        let startedAt = sessionManager.activeServiceDay?.startedAt
+        do {
+            try sessionManager.endService()
+            if let dayKey, let startedAt {
+                return .ended(dayKey: dayKey, startedAt: startedAt)
+            }
+            return .noService
+        } catch let error as SessionError where error == .noActiveService {
+            return .noService
+        } catch {
+            return .blocked(message: error.localizedDescription)
         }
     }
 }

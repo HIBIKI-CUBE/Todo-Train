@@ -14,6 +14,9 @@ struct ServiceShutdownCover: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    /// すでに終わった運行日。渡されたときは閉じるだけのまとめ。
+    var dayKey: String? = nil
+    var startedAt: Date? = nil
     var onError: (String) -> Void
 
     @State private var lamp: ServiceCabinLamp = .ready
@@ -43,30 +46,34 @@ struct ServiceShutdownCover: View {
             && !poweringDown
     }
 
-    private var dayKey: String {
-        sessionManager.activeServiceDay?.calendarDayKey
+    private var showsEndedSummary: Bool { dayKey != nil }
+
+    private var serviceDayKey: String {
+        if let dayKey { return dayKey }
+        return sessionManager.activeServiceDay?.calendarDayKey
             ?? ServiceDay.dayKey(for: sessionManager.clock.now, calendar: sessionManager.calendar)
     }
 
     private var resultDay: Date {
-        HistoryStats.date(from: dayKey, calendar: sessionManager.calendar)
+        HistoryStats.date(from: serviceDayKey, calendar: sessionManager.calendar)
             ?? sessionManager.calendar.startOfDay(for: sessionManager.clock.now)
     }
 
     private var daySessions: [WorkSession] {
-        sessionManager.workSessions(onDayKey: dayKey)
+        sessionManager.workSessions(onDayKey: serviceDayKey)
     }
 
     private var stampBundle: TicketStampBundleAssembly.DayBundle? {
-        sessionManager.ticketStampBundle(forCalendarDayKey: dayKey)
+        sessionManager.ticketStampBundle(forCalendarDayKey: serviceDayKey)
     }
 
     private var dayText: String {
-        DayKeyFormatting.displayDay(from: dayKey)
+        DayKeyFormatting.displayDay(from: serviceDayKey)
     }
 
     private var statusText: String {
-        sessionManager.needsServiceDayEndPrompt ? "昨日の運行が開いたまま" : "運行中"
+        if showsEndedSummary { return "運行終了" }
+        return sessionManager.needsServiceDayEndPrompt ? "昨日の運行が開いたまま" : "運行中"
     }
 
     var body: some View {
@@ -133,35 +140,50 @@ struct ServiceShutdownCover: View {
     private var console: some View {
         VStack(spacing: 0) {
             FocusControlDivider()
-            HStack(spacing: 0) {
-                Button("キャンセル") {
+            if showsEndedSummary {
+                Button("閉じる") {
                     dismiss()
                 }
                 .buttonStyle(
                     FocusControlCellStyle(
-                        fill: FocusPanel.fill,
-                        foreground: FocusPanel.muted
+                        fill: TrainTheme.rail,
+                        foreground: TrainTheme.cabin
                     )
                 )
                 .font(.system(size: 17, weight: .bold, design: .default))
-                .disabled(poweringDown)
-
-                FocusControlVerticalDivider()
-
-                Button("運行終了") {
-                    Task { await powerOff() }
-                }
-                .buttonStyle(
-                    FocusControlCellStyle(
-                        fill: canConfirmEnd ? TrainTheme.signalRed : FocusPanel.fill,
-                        foreground: canConfirmEnd ? Color.white : FocusPanel.dim
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.consoleBlockHeight - FocusPanel.hairlineWidth)
+            } else {
+                HStack(spacing: 0) {
+                    Button("キャンセル") {
+                        dismiss()
+                    }
+                    .buttonStyle(
+                        FocusControlCellStyle(
+                            fill: FocusPanel.fill,
+                            foreground: FocusPanel.muted
+                        )
                     )
-                )
-                .font(.system(size: 20, weight: .bold, design: .default))
-                .disabled(!canConfirmEnd)
-                .accessibilityHint(canConfirmEnd ? "盤を落として運行を終了します" : endBlockedReason)
+                    .font(.system(size: 17, weight: .bold, design: .default))
+                    .disabled(poweringDown)
+
+                    FocusControlVerticalDivider()
+
+                    Button("運行終了") {
+                        Task { await powerOff() }
+                    }
+                    .buttonStyle(
+                        FocusControlCellStyle(
+                            fill: canConfirmEnd ? TrainTheme.rail : FocusPanel.fill,
+                            foreground: canConfirmEnd ? TrainTheme.cabin : FocusPanel.dim
+                        )
+                    )
+                    .font(.system(size: 20, weight: .bold, design: .default))
+                    .disabled(!canConfirmEnd)
+                    .accessibilityHint(canConfirmEnd ? "盤を落として運行を終了します" : endBlockedReason)
+                }
+                .frame(height: Self.consoleBlockHeight - FocusPanel.hairlineWidth)
             }
-            .frame(height: Self.consoleBlockHeight - FocusPanel.hairlineWidth)
         }
     }
 
@@ -271,7 +293,7 @@ struct ServiceShutdownCover: View {
                 minHeight: 0,
                 onSelect: { _ in },
                 onDelete: { _ in },
-                strips: sessionManager.historyStrips(onDayKey: dayKey),
+                strips: sessionManager.historyStrips(onDayKey: serviceDayKey),
                 openEndedAt: now,
                 hourLabelStride: ServiceCabinOverview.hourStride(pointsPerMinute: window.pointsPerMinute)
             )
@@ -293,7 +315,7 @@ struct ServiceShutdownCover: View {
             let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
                 ?? dayStart.addingTimeInterval(86_400)
             let bounds = ServiceCabinOverview.serviceBounds(
-                startedAt: sessionManager.activeServiceDay?.startedAt,
+                startedAt: startedAt ?? sessionManager.activeServiceDay?.startedAt,
                 now: now,
                 dayStart: dayStart,
                 dayEnd: dayEnd,

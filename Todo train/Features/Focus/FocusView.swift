@@ -121,7 +121,6 @@ struct FocusView: View {
     private func portraitDashboard(size: CGSize) -> some View {
         let controlHeight = size.height * portraitControlHeightFraction
         return VStack(spacing: 0) {
-            PassengerFocusBand()
             headerStrip
             FocusControlDivider()
             timerPanel
@@ -140,7 +139,6 @@ struct FocusView: View {
         let controlWidth = size.width * compactControlFraction
         return HStack(spacing: 0) {
             VStack(spacing: 0) {
-                PassengerFocusBand()
                 headerStrip
                 FocusControlDivider()
                 timerPanel
@@ -305,24 +303,6 @@ struct FocusView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
-
-                if !occupancy.rows.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(occupancy.rows) { row in
-                            OccupancyDestinationSign(
-                                row: row,
-                                surface: .cabin,
-                                compact: false,
-                                actionTitle: row.id == occupancy.rows.first?.id
-                                    ? occupancy.actionTitle : nil,
-                                action: row.id == occupancy.rows.first?.id
-                                    ? occupancy.action : nil
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
-                }
             }
             .background(FocusPanel.fill)
         }
@@ -589,17 +569,9 @@ struct FocusView: View {
 
     private func occupancyInstrument(now: Date) -> (
         fit: TimetableFitSnapshot,
-        rows: [TimetableOccupancyRow],
-        progress: TimetableProgressOccupancy,
-        actionTitle: String?,
-        action: (() -> Void)?
+        progress: TimetableProgressOccupancy
     ) {
         let fit = sessionManager.timetableFit(at: now)
-        let rows = TimetableFit.occupancyRows(
-            fit: fit,
-            now: now,
-            calendar: sessionManager.calendar
-        )
         let elapsed = sessionManager.activeSession?.elapsedSeconds(at: now) ?? 0
         let progress = TimetableFit.occupancyOnProgress(
             fit: fit,
@@ -607,13 +579,7 @@ struct FocusView: View {
             elapsed: elapsed,
             budget: currentBudgetSeconds
         )
-        if fit.currentOccupancy?.isAdopted == true {
-            return (fit, rows, progress, TimetableCopy.unadopt, { sessionManager.unadoptCurrentOccurrence() })
-        }
-        if fit.currentOccupancy?.isAdopted == false {
-            return (fit, rows, progress, TimetableCopy.adopt, { sessionManager.adoptCurrentNoticeThisTime() })
-        }
-        return (fit, rows, progress, nil, nil)
+        return (fit, progress)
     }
 
     private func openReestimate(trigger: ReestimateTrigger) {

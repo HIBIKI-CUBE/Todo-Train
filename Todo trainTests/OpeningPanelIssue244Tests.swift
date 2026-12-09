@@ -197,15 +197,25 @@ struct OpeningPanelIssue244Tests {
         host.show(panelBar(manager: manager))
         try await Task.sleep(for: .milliseconds(300))
         var labels = host.labels()
-        #expect(labels.contains("運行開始"), Comment(rawValue: labels.joined(separator: " | ")))
-        #expect(labels.contains("運行の盤"), Comment(rawValue: labels.joined(separator: " | ")))
+        #expect(labels.contains("運行管理"), Comment(rawValue: labels.joined(separator: " | ")))
+        #expect(labels.contains("運行前"), Comment(rawValue: labels.joined(separator: " | ")))
 
         try manager.startService()
         host.show(panelBar(manager: manager))
         try await Task.sleep(for: .milliseconds(300))
         labels = host.labels()
-        #expect(labels.contains("運行終了"), Comment(rawValue: labels.joined(separator: " | ")))
-        #expect(labels.contains("運行の盤"), Comment(rawValue: labels.joined(separator: " | ")))
+        #expect(labels.contains("運行管理"), Comment(rawValue: labels.joined(separator: " | ")))
+        #expect(labels.contains("運行中"), Comment(rawValue: labels.joined(separator: " | ")))
+
+        let yesterday = try yesterdayManager()
+        host.show(panelBar(manager: yesterday.manager))
+        try await Task.sleep(for: .milliseconds(300))
+        labels = host.labels()
+        #expect(labels.contains("運行管理"), Comment(rawValue: labels.joined(separator: " | ")))
+        #expect(
+            labels.contains("昨日の運行が未終了 \(yesterday.monthDay)"),
+            Comment(rawValue: labels.joined(separator: " | "))
+        )
     }
 
     @Test func coverPassesEverySlotAndKeepsTheTimetableOnAuto() async throws {
@@ -252,13 +262,31 @@ struct OpeningPanelIssue244Tests {
     }
 
     private func panelBar(manager: SessionManager) -> some View {
-        ServiceSummaryBar(
-            onRequestStartService: {},
-            onRequestEndService: {},
-            onOpenPanel: {}
+        HubServicePill()
+            .environment(manager)
+            .frame(width: 390)
+    }
+
+    private func yesterdayManager() throws -> (manager: SessionManager, monthDay: String) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day = calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 15))!
+        let next = calendar.date(byAdding: .day, value: 1, to: day)!
+        let container = try AppModelContainer.make(inMemory: true)
+        let context = ModelContext(container)
+        let clock = FixedSessionClock(day)
+        let manager = SessionManager(
+            modelContext: context,
+            clock: clock,
+            calendar: calendar,
+            settings: AppSettings.makeForTesting(),
+            calendarBoard: NoOpCalendarBoard()
         )
-        .environment(manager)
-        .frame(width: 390)
+        try manager.startService()
+        clock.advance(by: next.timeIntervalSince(day))
+        manager.reconcile()
+        let key = try #require(manager.activeServiceDay?.calendarDayKey)
+        return (manager, try #require(DayKeyFormatting.monthSlashDay(from: key)))
     }
 }
 }
@@ -332,6 +360,7 @@ private final class Issue244Host {
     private var window: UIWindow?
 
     func install() {
+        Self.enableAccessibilityAutomation()
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -362,9 +391,18 @@ private final class Issue244Host {
             guard seen.insert(identity).inserted else { return }
             if let label = object.accessibilityLabel, !label.isEmpty {
                 found.append(label)
+                if label == "運行管理",
+                   let value = object.accessibilityValue, !value.isEmpty {
+                    found.append(value)
+                }
             }
             if let view = object as? UIView {
                 for child in view.subviews {
+                    walk(child)
+                }
+            }
+            if let elements = object.accessibilityElements as? [NSObject] {
+                for child in elements {
                     walk(child)
                 }
             }
@@ -378,5 +416,20 @@ private final class Issue244Host {
         }
         walk(root)
         return found
+    }
+
+    /// iOS 27 の SwiftUI は、自動化が有効なときだけアクセシビリティの要素を返す。
+    private static func enableAccessibilityAutomation() {
+        typealias SetFlag = @convention(c) (Bool) -> Void
+        let names = [
+            "_AXSSetAutomationEnabled",
+            "_AXSApplicationAccessibilitySetEnabled",
+            "_AXSSetAccessibilityEnabled",
+        ]
+        guard let handle = dlopen(nil, RTLD_NOW) else { return }
+        for name in names {
+            guard let symbol = dlsym(handle, name) else { continue }
+            unsafeBitCast(symbol, to: SetFlag.self)(true)
+        }
     }
 }

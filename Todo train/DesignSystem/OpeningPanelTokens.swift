@@ -410,6 +410,8 @@ enum OpeningPanelTokens {
         /// 空きに収まる面。`.gIn`。
         static let gaugeFit = color(0xF2E6C8, opacity: 0.55)
         static let railTick = color(0xF2E6C8, opacity: 0.22)
+        /// MASTER を押し続けているあいだの輪。`#FFB000`。
+        static let amberSolid = color(0xFFB000)
         static let amber = color(0xFFB000, opacity: 0.85)
         static let amberDim = color(0xFFB000, opacity: 0.14)
         /// 確認灯。盤の CHK は緑で点いてよい。

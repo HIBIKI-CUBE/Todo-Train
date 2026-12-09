@@ -47,8 +47,11 @@ struct HubView: View {
     @State private var reservationDeckWidth: CGFloat = 0
     @State private var topBarTopInWindow: CGFloat = 54
     @State private var reservationOccupancyMarks: [TimetableOccupancyMark] = []
-    /// 予約中も「運行」段の高さを保つ。0 のままならまだ測っていない。
+    /// 予約中も駅名標の段の高さを保つ。0 のままならまだ測っていない。
     @State private var serviceHeaderHeight: CGFloat = 0
+    /// MASTER の押し続けで終わった運行日。まとめを閉じたら捨てる。
+    @State private var endedServiceDayKey: String?
+    @State private var endedServiceStartedAt: Date?
     @State private var lastWarmedBand: WorkHourBand?
     @State private var forecastWarm: Task<Void, Never>?
 
@@ -195,6 +198,16 @@ struct HubView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                HubServicePill {
+                    sessionManager.syncServiceDayForBoarding(at: sessionManager.clock.now)
+                    openPanelFromHub()
+                }
+                .opacity(isReserving ? 0 : 1)
+                .disabled(isReserving)
+                .animation(ReservationMotion.chrome, value: isReserving)
+            }
+            .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
@@ -287,12 +300,21 @@ struct HubView: View {
                 onServiceDayNeedsEnd: {
                     showOpeningPanel = false
                     showServiceShutdownCover = true
+                },
+                onServiceEnded: { dayKey, startedAt in
+                    endedServiceDayKey = dayKey
+                    endedServiceStartedAt = startedAt
+                    showOpeningPanel = false
+                    showServiceShutdownCover = true
                 }
             )
             .environment(sessionManager)
         }
         .fullScreenCover(isPresented: $showServiceShutdownCover) {
-            ServiceShutdownCover { message in
+            ServiceShutdownCover(
+                dayKey: endedServiceDayKey,
+                startedAt: endedServiceStartedAt
+            ) { message in
                 errorMessage = message
                 showError = true
             }
@@ -333,6 +355,9 @@ struct HubView: View {
         .onChange(of: showServiceShutdownCover) { _, shown in
             if shown {
                 dismissReservationModeImmediately()
+            } else {
+                endedServiceDayKey = nil
+                endedServiceStartedAt = nil
             }
         }
         .onChange(of: isFocusCoverPresented) { _, presented in
@@ -500,39 +525,23 @@ struct HubView: View {
 
     private func serviceBlock(reservations: [Ticket]) -> some View {
         VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
-            VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
-                Text("運行")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, TrainTheme.Space.lg)
-                ServiceSummaryBar(
-                    onRequestStartService: {
-                        requestStartService()
-                    },
-                    onRequestEndService: {
-                        requestEndService()
-                    },
-                    onOpenPanel: {
-                        openPanelFromHub()
-                    }
-                )
+            HubOccupancyStationSign()
                 .padding(.horizontal, TrainTheme.Space.md)
-            }
-            .opacity(isReserving ? 0 : 1)
-            .allowsHitTesting(!isReserving)
-            .accessibilityHidden(isReserving)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { height in
-                if !isReserving, height > 1, abs(serviceHeaderHeight - height) > 0.5 {
-                    serviceHeaderHeight = height
+                .opacity(isReserving ? 0 : 1)
+                .allowsHitTesting(!isReserving)
+                .accessibilityHidden(isReserving)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    if !isReserving, height > 1, abs(serviceHeaderHeight - height) > 0.5 {
+                        serviceHeaderHeight = height
+                    }
                 }
-            }
-            .frame(
-                height: isReserving && serviceHeaderHeight > 1 ? serviceHeaderHeight : nil,
-                alignment: .top
-            )
-            .animation(ReservationMotion.toggle, value: isReserving)
+                .frame(
+                    height: isReserving && serviceHeaderHeight > 1 ? serviceHeaderHeight : nil,
+                    alignment: .top
+                )
+                .animation(ReservationMotion.toggle, value: isReserving)
 
             HubDepartureBoard(
                 reservations: reservations,
@@ -1040,28 +1049,11 @@ struct HubView: View {
         }
     }
 
-    private func requestStartService() {
-        sessionManager.syncServiceDayForBoarding(at: sessionManager.clock.now)
-        switch OpeningPanelHubFlow.startIntent(
-            needsServiceDayEndPrompt: sessionManager.needsServiceDayEndPrompt
-        ) {
-        case .showPanel:
-            openingPanelReviewsService = false
-            showOpeningPanel = true
-        case .promptEndPreviousDay:
-            showServiceShutdownCover = true
-        }
-    }
-
     private func openPanelFromHub() {
         openingPanelReviewsService = OpeningPanelHubFlow.panelEntry(
             isInService: sessionManager.isInService
         ).serviceAlreadyRunning
         showOpeningPanel = true
-    }
-
-    private func requestEndService() {
-        showServiceShutdownCover = true
     }
 
     private func clearReservation(_ ticket: Ticket) {

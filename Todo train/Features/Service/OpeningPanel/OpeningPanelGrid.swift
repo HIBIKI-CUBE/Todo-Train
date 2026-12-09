@@ -56,6 +56,7 @@ struct OpeningPanelGrid: View {
     private let sequenceMode: OpeningPanelHitLayout.SequenceMode?
 
     @State private var hitActions = OpeningPanelHitActions()
+    @State private var masterHold = OpeningPanelMasterHold()
     @Environment(\.openingPanelHitBounds) private var hitBoundsRequested
 
     init(
@@ -179,6 +180,7 @@ struct OpeningPanelGrid: View {
         }
         .environment(\.openingPanelRoutesHits, true)
         .environment(\.openingPanelHitActions, hitActions)
+        .environment(\.openingPanelMasterHold, masterHold)
         .background {
             OpeningPanelTokens.Palette.housing.ignoresSafeArea()
         }
@@ -884,13 +886,26 @@ struct OpeningPanelChevronRow: View {
 
 final class OpeningPanelHitActions {
     var taps: [OpeningPanelHitLayout.ID: () -> Void] = [:]
+    var holds: [OpeningPanelHitLayout.ID: () -> Void] = [:]
 
     func set(_ id: OpeningPanelHitLayout.ID, _ action: @escaping () -> Void) {
         taps[id] = action
     }
 
+    func setHold(_ id: OpeningPanelHitLayout.ID, _ action: (() -> Void)?) {
+        if let action {
+            holds[id] = action
+        } else {
+            holds[id] = nil
+        }
+    }
+
     func perform(_ id: OpeningPanelHitLayout.ID) {
         taps[id]?()
+    }
+
+    func performHold(_ id: OpeningPanelHitLayout.ID) {
+        holds[id]?()
     }
 }
 
@@ -937,15 +952,17 @@ extension EnvironmentValues {
 extension View {
     func openingPanelAction(
         _ id: OpeningPanelHitLayout.ID,
+        hold: (() -> Void)? = nil,
         perform: @escaping () -> Void
     ) -> some View {
-        modifier(OpeningPanelActionModifier(id: id, perform: perform))
+        modifier(OpeningPanelActionModifier(id: id, hold: hold, perform: perform))
     }
 }
 
 private struct OpeningPanelActionModifier: ViewModifier {
     @Environment(\.openingPanelRoutesHits) private var routed
     var id: OpeningPanelHitLayout.ID
+    var hold: (() -> Void)?
     var perform: () -> Void
 
     func body(content: Content) -> some View {
@@ -953,7 +970,7 @@ private struct OpeningPanelActionModifier: ViewModifier {
             .allowsHitTesting(!routed)
             .background {
                 if routed {
-                    OpeningPanelActionSink(id: id, perform: perform)
+                    OpeningPanelActionSink(id: id, hold: hold, perform: perform)
                 }
             }
     }
@@ -962,14 +979,19 @@ private struct OpeningPanelActionModifier: ViewModifier {
 private struct OpeningPanelActionSink: View {
     @Environment(\.openingPanelHitActions) private var actions
     var id: OpeningPanelHitLayout.ID
+    var hold: (() -> Void)?
     var perform: () -> Void
 
     var body: some View {
         let _ = actions.set(id, perform)
+        let _ = actions.setHold(id, hold)
         Color.clear
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
-            .onDisappear { actions.taps[id] = nil }
+            .onDisappear {
+                actions.taps[id] = nil
+                actions.holds[id] = nil
+            }
     }
 }
 
@@ -1011,6 +1033,8 @@ private struct OpeningPanelPileKeyFace: View {
 private struct OpeningPanelHitOverlay: View {
     var targets: [OpeningPanelHitLayout.Target]
     var actions: OpeningPanelHitActions
+    @Environment(\.openingPanelMasterHold) private var hold
+    @State private var suppressMasterTap = false
 
     var body: some View {
         ZStack {
@@ -1025,13 +1049,60 @@ private struct OpeningPanelHitOverlay: View {
         )
     }
 
+    @ViewBuilder
     private func pad(_ target: OpeningPanelHitLayout.Target) -> some View {
         let rect = target.hit
-        return Color.clear
-            .frame(width: rect.width, height: rect.height)
-            .contentShape(Rectangle())
-            .onTapGesture { actions.perform(target.id) }
-            .position(x: rect.midX, y: rect.midY)
+        if target.id == .master {
+            Color.clear
+                .frame(width: rect.width, height: rect.height)
+                .contentShape(Rectangle())
+                .onLongPressGesture(
+                    minimumDuration: 1.0,
+                    maximumDistance: .infinity,
+                    pressing: { isPressing in
+                        masterPressing(isPressing)
+                    },
+                    perform: {
+                        suppressMasterTap = true
+                        actions.performHold(.master)
+                    }
+                )
+                .onTapGesture {
+                    if suppressMasterTap {
+                        suppressMasterTap = false
+                        return
+                    }
+                    actions.perform(.master)
+                }
+                .position(x: rect.midX, y: rect.midY)
+        } else {
+            Color.clear
+                .frame(width: rect.width, height: rect.height)
+                .contentShape(Rectangle())
+                .onTapGesture { actions.perform(target.id) }
+                .position(x: rect.midX, y: rect.midY)
+        }
+    }
+
+    private func masterPressing(_ isPressing: Bool) {
+        if isPressing {
+            suppressMasterTap = false
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                hold.beginPress(powered: hold.powered)
+            }
+            guard hold.isPressing else { return }
+            withAnimation(.linear(duration: 1.0)) {
+                hold.progress = 1
+            }
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                hold.endPress()
+            }
+        }
     }
 }
 
