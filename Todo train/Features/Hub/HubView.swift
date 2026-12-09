@@ -169,13 +169,19 @@ struct HubView: View {
         // 層は同じ寸法の ZStack の兄弟にして、ハブ本体の安全領域は動かさない。
         ZStack {
             GeometryReader { geo in
+                let columns = HubLandscapeLayout.columns(
+                    availableWidth: geo.size.width,
+                    compactHeight: isCompactHeight
+                )
                 let split = TrainLayout.shouldSplitHub(
                     availableWidth: geo.size.width,
                     compactHeight: isCompactHeight
                 )
                 let pane = TrainLayout.hubServicePaneWidth(for: geo.size.width)
                 Group {
-                    if split {
+                    if let columns {
+                        landscapeTwoColumnHub(columns: columns, reservations: reservations)
+                    } else if split {
                         landscapeSplitHub(servicePaneWidth: pane, reservations: reservations)
                     } else {
                         portraitHub(reservations: reservations)
@@ -465,7 +471,7 @@ struct HubView: View {
         }
         .scrollClipDisabled()
         .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted)
-        .overlay { hubPresentOverlay }
+        .overlay { hubPresentOverlay() }
     }
 
     // MARK: - Landscape split
@@ -495,9 +501,61 @@ struct HubView: View {
             }
             .scrollClipDisabled()
             .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted)
-            .overlay { hubPresentOverlay }
+            .overlay { hubPresentOverlay() }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// Wide landscape: board column on the left, ticket column fixed at 402.
+    /// Narrower compact heights stay on `landscapeSplitHub`.
+    private func landscapeTwoColumnHub(
+        columns: HubLandscapeLayout.Columns,
+        reservations: [Ticket]
+    ) -> some View {
+        let isLandscapeLifted = focusedTicketID != nil && !isPuttingBack
+        return HStack(alignment: .top, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
+                    arrivalGapBanner
+                    departureBoard(
+                        reservations: reservations,
+                        isLandscapeLifted: isLandscapeLifted,
+                        reserveEnabled: false
+                    )
+                    .frame(width: columns.boardWidth)
+                    .padding(.leading, HubLandscapeLayout.boardLeading)
+                    occupancyStationSign
+                        .frame(width: columns.boardWidth)
+                        .padding(.leading, HubLandscapeLayout.boardLeading)
+                    if !sessionManager.pausedSessions.isEmpty {
+                        pausedBlock
+                    }
+                }
+                .padding(.bottom, TrainTheme.Space.lg)
+            }
+            .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted)
+            .opacity(isLandscapeLifted ? 0 : 1)
+            .animation(.easeInOut(duration: 0.18), value: isLandscapeLifted)
+            .offset(x: isLandscapeLifted ? -HubLandscapeLayout.liftedChromeShift : 0)
+            .animation(.timingCurve(0.4, 0, 0.6, 1, duration: 0.2), value: isLandscapeLifted)
+            .allowsHitTesting(!isLandscapeLifted)
+            .accessibilityHidden(isLandscapeLifted)
+            .frame(width: columns.left)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(TrainTheme.platform)
+
+            ScrollView {
+                ticketsBlock
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(.bottom, TrainTheme.Space.lg)
+            }
+            .scrollClipDisabled()
+            .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted)
+            .frame(width: columns.right)
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .overlay { hubPresentOverlay(landscape: columns) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -525,60 +583,72 @@ struct HubView: View {
 
     private func serviceBlock(reservations: [Ticket]) -> some View {
         VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
-            HubOccupancyStationSign()
+            occupancyStationSign
+            departureBoard(reservations: reservations)
                 .padding(.horizontal, TrainTheme.Space.md)
-                .opacity(isReserving ? 0 : 1)
-                .allowsHitTesting(!isReserving)
-                .accessibilityHidden(isReserving)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.height
-                } action: { height in
-                    if !isReserving, height > 1, abs(serviceHeaderHeight - height) > 0.5 {
-                        serviceHeaderHeight = height
-                    }
-                }
-                .frame(
-                    height: isReserving && serviceHeaderHeight > 1 ? serviceHeaderHeight : nil,
-                    alignment: .top
-                )
-                .animation(ReservationMotion.toggle, value: isReserving)
-
-            HubDepartureBoard(
-                reservations: reservations,
-                departure: hubDeparture,
-                canDepart: canBoardGenerally,
-                departDisabledReason: boardDisabledReason,
-                onDepart: {
-                    departFromBoard()
-                },
-                onRemoveReservation: { ticket in
-                    clearReservation(ticket)
-                },
-                onReserve: {
-                    toggleReservationMode()
-                }
-            )
-            .background {
-                GeometryReader { geo in
-                    Color.clear
-                        .preference(
-                            key: DepartureBoardFrameKey.self,
-                            value: geo.frame(in: .named(HubTicketCanvas.spaceName))
-                        )
-                        .allowsHitTesting(false)
-                }
-            }
-            .onPreferenceChange(DepartureBoardFrameKey.self) { frame in
-                // 予約層があるあいだは枠を固定する。親のレイアウトが動いても複製の起点がずれない。
-                if !frame.isNull, !isReservationLayerMounted {
-                    boardFrameCache.rect = frame
-                }
-            }
-            .opacity(isReservationLayerMounted ? 0 : 1)
-            .allowsHitTesting(!isReservationLayerMounted)
-            .padding(.horizontal, TrainTheme.Space.md)
         }
         .padding(.top, TrainTheme.Space.sm)
+    }
+
+    private var occupancyStationSign: some View {
+        HubOccupancyStationSign()
+            .padding(.horizontal, TrainTheme.Space.md)
+            .opacity(isReserving ? 0 : 1)
+            .allowsHitTesting(!isReserving)
+            .accessibilityHidden(isReserving)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                if !isReserving, height > 1, abs(serviceHeaderHeight - height) > 0.5 {
+                    serviceHeaderHeight = height
+                }
+            }
+            .frame(
+                height: isReserving && serviceHeaderHeight > 1 ? serviceHeaderHeight : nil,
+                alignment: .top
+            )
+            .animation(ReservationMotion.toggle, value: isReserving)
+    }
+
+    private func departureBoard(
+        reservations: [Ticket],
+        isLandscapeLifted: Bool = false,
+        reserveEnabled: Bool = true
+    ) -> some View {
+        HubDepartureBoard(
+            reservations: reservations,
+            departure: hubDeparture,
+            canDepart: canBoardGenerally,
+            departDisabledReason: boardDisabledReason,
+            reserveEnabled: reserveEnabled,
+            onDepart: {
+                departFromBoard()
+            },
+            onRemoveReservation: { ticket in
+                clearReservation(ticket)
+            },
+            onReserve: {
+                toggleReservationMode()
+            }
+        )
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .preference(
+                        key: DepartureBoardFrameKey.self,
+                        value: geo.frame(in: .named(HubTicketCanvas.spaceName))
+                    )
+                    .allowsHitTesting(false)
+            }
+        }
+        .onPreferenceChange(DepartureBoardFrameKey.self) { frame in
+            // 予約層と、横持ちで持ち上げたあいだは枠を固定する。左へ 28pt ずれた値を書かない。
+            if !frame.isNull, !isReservationLayerMounted, !isLandscapeLifted {
+                boardFrameCache.rect = frame
+            }
+        }
+        .opacity(isReservationLayerMounted ? 0 : 1)
+        .allowsHitTesting(!isReservationLayerMounted)
     }
 
     private var pausedBlock: some View {
@@ -703,13 +773,15 @@ struct HubView: View {
 
     /// Wallet presentation: ticket flies from its slot; LED stays centered above rest.
     /// GeometryReader stays mounted so safe-area overlay unmount does not shift the scroll view.
-    private var hubPresentOverlay: some View {
+    /// `landscape` sizes the ticket to the right column and parks the sign on the board.
+    private func hubPresentOverlay(landscape: HubLandscapeLayout.Columns? = nil) -> some View {
         GeometryReader { geo in
             let overlayFrame = geo.frame(in: .named(HubTicketCanvas.spaceName))
             ZStack {
                 Color.clear.ignoresSafeArea()
                 if let ticket = presentedTicket {
-                    let size = presentedCardSize(in: geo, ticketID: ticket.id)
+                    let cardWidth = landscape?.right ?? geo.size.width
+                    let size = presentedCardSize(overlayWidth: cardWidth, ticketID: ticket.id)
                     let slotLocal = slotRectLocal(
                         ticketID: ticket.id,
                         overlayFrame: overlayFrame,
@@ -720,12 +792,14 @@ struct HubView: View {
                         ticket: ticket,
                         size: size,
                         overlaySize: geo.size,
+                        landscape: landscape,
                         slotLocal: slotLocal,
                         sourceTilt: presentedTilt,
                         isPuttingBack: isPuttingBack,
                         covers: presentCovers(
                             overlayFrame: overlayFrame,
-                            overlaySize: geo.size
+                            overlaySize: geo.size,
+                            landscape: landscape
                         ),
                         canBoard: canBoardGenerally,
                         disabledReason: boardDisabledReason,
@@ -767,7 +841,8 @@ struct HubView: View {
     /// Used for fly-out and put-back so the moving ticket tucks under peeks.
     private func presentCovers(
         overlayFrame: CGRect,
-        overlaySize: CGSize
+        overlaySize: CGSize,
+        landscape: HubLandscapeLayout.Columns? = nil
     ) -> [HubPresentCover] {
         guard let focusedTicketID,
               let focusedIndex = stackTickets.firstIndex(where: { $0.id == focusedTicketID })
@@ -776,7 +851,7 @@ struct HubView: View {
         return stackTickets.enumerated().compactMap { index, ticket in
             guard index > focusedIndex else { return nil }
             let size = presentedCardSize(
-                overlayWidth: overlaySize.width,
+                overlayWidth: landscape?.right ?? overlaySize.width,
                 ticketID: ticket.id
             )
             return HubPresentCover(
@@ -797,10 +872,6 @@ struct HubView: View {
               let index = stackTickets.firstIndex(where: { $0.id == focusedTicketID })
         else { return 0 }
         return TicketStackLayout.tiltDegrees(index: index, count: stackTickets.count)
-    }
-
-    private func presentedCardSize(in geo: GeometryProxy, ticketID: UUID) -> CGSize {
-        presentedCardSize(overlayWidth: geo.size.width, ticketID: ticketID)
     }
 
     private func presentedCardSize(overlayWidth: CGFloat, ticketID: UUID) -> CGSize {
