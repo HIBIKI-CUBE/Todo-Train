@@ -29,6 +29,18 @@ struct ReservationLandscapeTests {
         #expect(abs(layout.slitTop(plateHeight: 230) - 30.18) < tolerance)
     }
 
+    @Test func centeredBoardTop_verticallyCentersReserveBoard() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayHeight: CGFloat = 430
+        let boardHeight: CGFloat = 230
+        let boardTopY = layout.centeredBoardTop(
+            overlayHeight: overlayHeight,
+            boardHeight: boardHeight
+        )
+        #expect(boardTopY == 100)
+        #expect(boardTopY + boardHeight / 2 == 215)
+    }
+
     // MARK: - Tilt
 
     @Test func tiltDegrees_followsSignedDistanceAndClamps() {

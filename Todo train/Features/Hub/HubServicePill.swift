@@ -75,13 +75,16 @@ struct HubServicePill: View {
             HStack(spacing: 6) {
                 lamp
                 Text("運行管理")
+                    .lineLimit(1)
                 if let monthDay = phase.monthDay {
                     Text(monthDay)
                         .monospacedDigit()
+                        .lineLimit(1)
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(labelInk)
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background(plate, in: Capsule())
@@ -96,6 +99,10 @@ struct HubServicePill: View {
 
     private var plate: Color {
         colorScheme == .dark ? Color(.secondarySystemBackground) : Color.white
+    }
+
+    private var labelInk: Color {
+        colorScheme == .dark ? Color.white : Color(red: 0.11, green: 0.11, blue: 0.12)
     }
 
     private var lamp: some View {
