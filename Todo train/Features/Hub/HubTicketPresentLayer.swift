@@ -35,6 +35,8 @@ struct HubTicketPresentLayer: View {
     let onDelete: () -> Void
     /// Hub の長押しメニュー。到着の発車層では投げと案内板だけにする。
     var showsEditingMenu: Bool = true
+    /// 横持ち 2 カラムの発車中。既定の偽では今と同じ出力。
+    var isLandscapeDeparting: Bool = false
 
     @Environment(SessionManager.self) private var sessionManager
     @State private var settled = false
@@ -112,15 +114,20 @@ struct HubTicketPresentLayer: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(looksSettled ? MarsTicketSpec.HubStack.focusDimOpacity : 0)
+            Color.black.opacity(
+                looksSettled && !isLandscapeDeparting ? MarsTicketSpec.HubStack.focusDimOpacity : 0
+            )
                 .ignoresSafeArea()
+                .animation(.easeInOut(duration: HubLandscapeDepartTimeline.dimFadeDuration), value: isLandscapeDeparting)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onDismiss)
-                .allowsHitTesting(!isPuttingBack)
+                .allowsHitTesting(!isPuttingBack && !isLandscapeDeparting)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("選択をやめる")
 
-            flyingTicket(occupancyMarks: occupancyMarks)
+            if !isLandscapeDeparting {
+                flyingTicket(occupancyMarks: occupancyMarks)
+            }
 
             ForEach(covers) { cover in
                 coverClone(cover, occupancyMarks: occupancyMarks)
@@ -145,8 +152,8 @@ struct HubTicketPresentLayer: View {
                     )
                     .id(ticket.id)
                     .position(x: plateFrame.midX, y: plateFrame.midY)
-                    .landscapeReveal(settled: looksSettled)
-                    .allowsHitTesting(looksSettled)
+                    .landscapeReveal(settled: looksSettled && !isLandscapeDeparting)
+                    .allowsHitTesting(looksSettled && !isLandscapeDeparting)
                 }
             } else {
                 HubDepartLEDSign(

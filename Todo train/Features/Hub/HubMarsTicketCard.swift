@@ -23,7 +23,7 @@ struct HubMarsTicketCard: View {
     let onSelect: () -> Void
     var onDismissLift: () -> Void = {}
     var onHoldDragEnded: ((DragGesture.Value) -> TicketStackLayout.HoldRelease)?
-    var onDeckSwipeEnded: (TicketStackLayout.DeckSwipeRelease) -> Void = { _ in }
+    var onDeckSwipeEnded: (TicketStackLayout.DeckSwipeRelease, CGFloat) -> Void = { _, _ in }
 
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var dragTranslation: CGSize = .zero
@@ -187,7 +187,7 @@ struct HubMarsTicketCard: View {
             canBoard: canBoard,
             leadingIsPositiveX: leadingIsPositiveX
         )
-        onDeckSwipeEnded(action)
+        onDeckSwipeEnded(action, translationX)
         switch action {
         case .snap:
             withAnimation(MarsTicketSpec.HubStack.putBack) {
