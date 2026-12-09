@@ -38,6 +38,11 @@ struct HubView: View {
     /// 掲示板の発車を押したあと。切符が飛び終えたら乗車を始める。
     @State private var hubDeparture: HubDeparture?
     @State private var hubDepartureTask: Task<Void, Never>?
+    /// 横持ち 2 カラムの発車。nil のあいだは縦持ちと同じ入口。
+    @State private var landscapeDeparture: HubLandscapeDeparture?
+    /// `t0` 以降。脇・左カラム・暗幕が動き出す。
+    @State private var landscapeDepartRunning = false
+    @State private var landscapeDepartTask: Task<Void, Never>?
     @State private var isPuttingBack = false
     @State private var isReserving = false
     /// 横持ち 2 カラムの列幅。nil は縦持ちか、2 カラムに落ちない横持ち。
@@ -379,6 +384,15 @@ struct HubView: View {
         .onChange(of: reservationLandscapeColumns != nil) { _, _ in
             dismissReservationModeImmediately()
         }
+        .onChange(of: reservationLandscapeColumns != nil) { _, _ in
+            guard landscapeDeparture != nil else { return }
+            landscapeDepartTask?.cancel()
+            landscapeDeparture = nil
+            landscapeDepartRunning = false
+            // 押し棒は掲示板の演出用に hubDeparture を置く。段取りが途中で
+            // 2 カラムから外れたとき、消し忘れると発車表示が残る。
+            hubDeparture = nil
+        }
         .onChange(of: isFocusCoverPresented) { _, presented in
             if presented {
                 dismissReservationModeImmediately()
@@ -389,6 +403,9 @@ struct HubView: View {
                     focusedTicketID = nil
                     isPuttingBack = false
                     hubDeparture = nil
+                    landscapeDeparture = nil
+                    landscapeDepartRunning = false
+                    landscapeDepartTask?.cancel()
                 }
             } else if lastWarmedBand != currentBand {
                 warmForecasts()
@@ -434,7 +451,8 @@ struct HubView: View {
     /// 掲示板の発車で飛ぶ切符。ハブ本体と同じ寸法の兄弟に置き、安全領域は動かさない。
     @ViewBuilder
     private var departureFly: some View {
-        if let hubDeparture,
+        if reservationLandscapeColumns == nil,
+           let hubDeparture,
            let ticket = allTickets.first(where: { $0.id == hubDeparture.ticketID }),
            !boardFrameCache.rect.isNull {
             HubDepartTicketFly(
@@ -528,13 +546,16 @@ struct HubView: View {
         reservations: [Ticket]
     ) -> some View {
         let isLandscapeLifted = focusedTicketID != nil && !isPuttingBack
+        let leftShiftX = isLandscapeLifted
+            ? -HubLandscapeLayout.liftedChromeShift
+            : (landscapeDepartRunning ? -HubLandscapeDepartTimeline.infoLeaveShift : 0)
         return HStack(alignment: .top, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
                     arrivalGapBanner
                     departureBoard(
                         reservations: reservations,
-                        isLandscapeLifted: isLandscapeLifted
+                        isLandscapeLifted: isLandscapeLifted || landscapeDeparture != nil
                     )
                     .frame(width: columns.boardWidth)
                     .padding(.leading, HubLandscapeLayout.boardLeading)
@@ -547,12 +568,18 @@ struct HubView: View {
                 }
                 .padding(.bottom, TrainTheme.Space.lg)
             }
-            .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted)
+            .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted || landscapeDeparture != nil)
             .opacity(isLandscapeLifted ? 0 : 1)
             .animation(.easeInOut(duration: 0.18), value: isLandscapeLifted)
-            .offset(x: isLandscapeLifted ? -HubLandscapeLayout.liftedChromeShift : 0)
-            .animation(.timingCurve(0.4, 0, 0.6, 1, duration: 0.2), value: isLandscapeLifted)
-            .allowsHitTesting(!isLandscapeLifted)
+            .offset(x: leftShiftX)
+            .animation(
+                landscapeDepartRunning && !isLandscapeLifted
+                    ? .timingCurve(0.5, 0, 0.8, 0.4, duration: HubLandscapeDepartTimeline.infoLeaveDuration)
+                        .delay(HubLandscapeDepartTimeline.infoLeaveDelay)
+                    : .timingCurve(0.4, 0, 0.6, 1, duration: 0.2),
+                value: leftShiftX
+            )
+            .allowsHitTesting(!isLandscapeLifted && landscapeDeparture == nil)
             .accessibilityHidden(isLandscapeLifted)
             .frame(width: columns.left)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -564,11 +591,12 @@ struct HubView: View {
                     .padding(.bottom, TrainTheme.Space.lg)
             }
             .scrollClipDisabled()
-            .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted)
+            .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted || landscapeDeparture != nil)
             .frame(width: columns.right)
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .overlay { hubPresentOverlay(landscape: columns) }
+        .overlay { landscapeDepartOverlay(columns: columns) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -740,7 +768,7 @@ struct HubView: View {
                     canBoard: canBoardGenerally,
                     boardDisabledReason: boardDisabledReason,
                     focusedTicketID: $focusedTicketID,
-                    hiddenTicketID: hubIssueEject?.ticketID,
+                    hiddenTicketID: hubIssueEject?.ticketID ?? landscapeDeckHiddenID,
                     isPuttingBack: isPuttingBack,
                     onFocusTicket: { focusTicket($0) },
                     onDismissFocus: { dismissTicketFocus() },
@@ -749,7 +777,11 @@ struct HubView: View {
                         detailTicket = ticket
                     },
                     onDelete: { deleteTicket($0) },
-                    zoomNamespace: zoomNamespace
+                    zoomNamespace: zoomNamespace,
+                    landscapeDepartID: landscapeDepartRunning ? landscapeDeparture?.ticketID : nil,
+                    onBoardSwiped: { ticket, x in
+                        requestBoard(ticket, swipeOffsetX: x)
+                    }
                 )
                 .onPreferenceChange(TicketDeckFrameKey.self) { deckFrame in
                     consumeDeckFrame(deckFrame)
@@ -759,6 +791,27 @@ struct HubView: View {
             }
         }
         .padding(.top, TrainTheme.Space.sm)
+    }
+
+    /// B の積んだ切符。押した直後から隠し、飛ぶ複製が位置を引き取る。
+    private var landscapeDeckHiddenID: UUID? {
+        guard let landscapeDeparture, case .deck = landscapeDeparture.source else { return nil }
+        return landscapeDeparture.ticketID
+    }
+
+    @ViewBuilder
+    private func landscapeDepartOverlay(columns: HubLandscapeLayout.Columns) -> some View {
+        if let departure = landscapeDeparture,
+           let ticket = allTickets.first(where: { $0.id == departure.ticketID }) {
+            HubLandscapeDepartLayer(
+                ticket: ticket,
+                departure: departure,
+                columns: columns,
+                boardFrame: boardFrameCache.rect,
+                zoomNamespace: zoomNamespace,
+                canBoard: canBoardGenerally
+            )
+        }
     }
 
     /// Overlay container stays mounted; this tracks whether a ticket is still the presented identity.
@@ -821,7 +874,8 @@ struct HubView: View {
                         onHoldDragEnded: { finishPresentDrag($0, ticket: ticket) },
                         onOpenDetail: { detailTicket = ticket },
                         onBoard: { requestBoard(ticket) },
-                        onDelete: { deleteTicket(ticket) }
+                        onDelete: { deleteTicket(ticket) },
+                        isLandscapeDeparting: landscape != nil && landscapeDepartRunning
                     )
                 }
             }
@@ -912,7 +966,7 @@ struct HubView: View {
             )
         case .board:
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            proceedBoard(ticket)
+            proceedBoard(ticket, heldOffset: live)
         case .snap:
             break
         }
@@ -939,7 +993,7 @@ struct HubView: View {
 
     private func toggleReservationMode() {
         // 層を置いてから開く合間の押下は無視する。
-        guard reservationEnterTask == nil else { return }
+        guard landscapeDeparture == nil, reservationEnterTask == nil else { return }
         if isReserving {
             exitReservationMode()
         } else {
@@ -1045,7 +1099,7 @@ struct HubView: View {
     }
 
     private func focusTicket(_ id: UUID) {
-        guard focusedTicketID != id, !isPuttingBack else { return }
+        guard landscapeDeparture == nil, focusedTicketID != id, !isPuttingBack else { return }
         var insert = Transaction()
         insert.animation = nil
         withTransaction(insert) {
@@ -1055,22 +1109,29 @@ struct HubView: View {
         }
     }
 
-    private func requestBoard(_ ticket: Ticket) {
+    private func requestBoard(_ ticket: Ticket, swipeOffsetX: CGFloat = 0) {
+        guard landscapeDeparture == nil else { return }
         guard canBoardGenerally else { return }
-        proceedBoard(ticket)
+        proceedBoard(ticket, swipeOffsetX: swipeOffsetX)
     }
 
     /// 掲示板の発車。先発の切符が出てきて右へ飛ぶ。
     /// 飛び始めた時点で乗車を始める（スワイプの proceedBoard と同じ）。
     private func departFromBoard() {
-        guard hubDeparture == nil,
+        guard landscapeDeparture == nil,
+              hubDeparture == nil,
               canBoardGenerally,
               !isReservationLayerMounted,
               let ticket = sessionManager.reservedNextTicket()
         else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let ticketID = ticket.id
-        hubDeparture = HubDeparture(ticketID: ticketID, startedAt: Date())
+        let startedAt = Date()
+        hubDeparture = HubDeparture(ticketID: ticketID, startedAt: startedAt)
+        if reservationLandscapeColumns != nil {
+            startLandscapeDeparture(ticket: ticket, source: .board, startedAt: startedAt)
+            return
+        }
         hubDepartureTask?.cancel()
         hubDepartureTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(HubDepartTimeline.fly))
@@ -1104,14 +1165,150 @@ struct HubView: View {
         }
     }
 
-    private func proceedBoard(_ ticket: Ticket) {
+    private func proceedBoard(
+        _ ticket: Ticket,
+        heldOffset: CGSize = .zero,
+        swipeOffsetX: CGFloat = 0
+    ) {
+        guard landscapeDeparture == nil else { return }
+        if reservationLandscapeColumns != nil {
+            let source: HubLandscapeDeparture.Source
+            if focusedTicketID == ticket.id {
+                source = .held(offset: heldOffset)
+            } else if let slot = slotFrameCache.frames[ticket.id] ?? ticketSlotFrames[ticket.id] {
+                let index = stackTickets.firstIndex(where: { $0.id == ticket.id }) ?? 0
+                source = .deck(
+                    center: CGPoint(x: slot.midX + swipeOffsetX, y: slot.midY),
+                    tiltDegrees: TicketStackLayout.tiltDegrees(
+                        index: index,
+                        count: stackTickets.count
+                    )
+                )
+            } else {
+                source = .held(offset: .zero)
+            }
+            startLandscapeDeparture(ticket: ticket, source: source)
+            return
+        }
         ticketMotion.zoomSourceID = ticket.id
         departingTicketID = ticket.id
         board(ticket)
     }
 
+    private func startLandscapeDeparture(
+        ticket: Ticket,
+        source: HubLandscapeDeparture.Source,
+        startedAt: Date = Date()
+    ) {
+        let departure = HubLandscapeDeparture(
+            ticketID: ticket.id,
+            source: source,
+            startedAt: startedAt
+        )
+        landscapeDeparture = departure
+        let lead = HubLandscapeDepartTimeline.lead(for: source)
+        if lead == 0 {
+            landscapeDepartRunning = true
+        }
+        let ticketID = ticket.id
+        let signAlreadyShown: Bool
+        if case .held = source {
+            signAlreadyShown = true
+        } else {
+            signAlreadyShown = false
+        }
+        landscapeDepartTask?.cancel()
+        landscapeDepartTask = Task { @MainActor in
+            if lead > 0 {
+                let leadWait = departure.startedAt.addingTimeInterval(lead).timeIntervalSinceNow
+                if leadWait > 0 {
+                    try? await Task.sleep(for: .seconds(leadWait))
+                }
+                guard !Task.isCancelled, landscapeDeparture?.ticketID == ticketID else { return }
+                landscapeDepartRunning = true
+            }
+            let flyAt = departure.startedAt.addingTimeInterval(
+                lead + HubLandscapeDepartTimeline.flyStart(signAlreadyShown: signAlreadyShown)
+            )
+            let flyWait = flyAt.timeIntervalSinceNow
+            if flyWait > 0 {
+                try? await Task.sleep(for: .seconds(flyWait))
+            }
+            guard !Task.isCancelled, landscapeDeparture?.ticketID == ticketID else { return }
+            await commitLandscapeBoard(ticket: ticket, source: source)
+        }
+    }
+
+    private func commitLandscapeBoard(
+        ticket: Ticket,
+        source: HubLandscapeDeparture.Source
+    ) async {
+        switch source {
+        case .board:
+            await commitLandscapeBoardFromBoard(ticketID: ticket.id)
+        case .held, .deck:
+            await commitLandscapeBoardFromHand(ticket: ticket)
+        }
+    }
+
+    /// A と B。飛び始めに乗車を始める。失敗したときは段取りをアニメーションで畳む。
+    private func commitLandscapeBoardFromHand(ticket: Ticket) async {
+        let ticketID = ticket.id
+        ticketMotion.zoomSourceID = ticketID
+        departingTicketID = ticketID
+        board(ticket)
+        guard ticketMotion.zoomSourceID == ticketID else {
+            withAnimation {
+                landscapeDeparture = nil
+                landscapeDepartRunning = false
+            }
+            return
+        }
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled, landscapeDeparture?.ticketID == ticketID else { return }
+        withAnimation {
+            landscapeDeparture = nil
+            landscapeDepartRunning = false
+        }
+    }
+
+    /// C。掲示板の押し棒のあと、今の departFromBoard と同じ順で乗車する。
+    private func commitLandscapeBoardFromBoard(ticketID: UUID) async {
+        guard let head = sessionManager.reservedNextTicket(), head.id == ticketID else {
+            hubDeparture = nil
+            landscapeDeparture = nil
+            landscapeDepartRunning = false
+            return
+        }
+        ticketMotion.zoomSourceID = head.id
+        do {
+            try sessionManager.board(ticket: head)
+        } catch let error as SessionError where error == .pauseLimitReached {
+            ticketMotion.zoomSourceID = nil
+            hubDeparture = nil
+            landscapeDeparture = nil
+            landscapeDepartRunning = false
+            pendingBoardTicket = head
+            showPauseLimitSheet = true
+            return
+        } catch {
+            ticketMotion.zoomSourceID = nil
+            hubDeparture = nil
+            landscapeDeparture = nil
+            landscapeDepartRunning = false
+            errorMessage = error.localizedDescription
+            showError = true
+            return
+        }
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled, landscapeDeparture?.ticketID == ticketID else { return }
+        hubDeparture = nil
+        landscapeDeparture = nil
+        landscapeDepartRunning = false
+    }
+
     private func dismissTicketFocus(inertial: Bool = false) {
-        guard focusedTicketID != nil, !isPuttingBack else { return }
+        guard landscapeDeparture == nil, focusedTicketID != nil, !isPuttingBack else { return }
         withAnimation(inertial ? MarsTicketSpec.HubStack.putBack : MarsTicketSpec.HubStack.focus) {
             isPuttingBack = true
         } completion: {

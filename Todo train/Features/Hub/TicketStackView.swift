@@ -29,6 +29,10 @@ struct TicketStackView: View {
     let onOpenDetail: (Ticket) -> Void
     let onDelete: (Ticket) -> Void
     var zoomNamespace: Namespace.ID? = nil
+    /// 横持ち発車で脇をはけさせる切符。nil のときは今と同じ出力。
+    var landscapeDepartID: UUID? = nil
+    /// 右スワイプの発車。2 つ目はスワイプ量。nil のときは `onBoard`。
+    var onBoardSwiped: ((Ticket, CGFloat) -> Void)? = nil
 
     @Environment(SessionManager.self) private var sessionManager
     @State private var occupancyMarks: [TimetableOccupancyMark] = []
@@ -81,7 +85,8 @@ struct TicketStackView: View {
                     peerFocused: peerFocused,
                     blockPeerHits: anyFocused,
                     tilt: tilt,
-                    occupancyMarks: occupancyMarks
+                    occupancyMarks: occupancyMarks,
+                    landscapeDepartID: landscapeDepartID
                 )
             }
         }
@@ -105,8 +110,11 @@ struct TicketStackView: View {
         peerFocused: Bool,
         blockPeerHits: Bool,
         tilt: Double,
-        occupancyMarks: [TimetableOccupancyMark]
+        occupancyMarks: [TimetableOccupancyMark],
+        landscapeDepartID: UUID?
     ) -> some View {
+        let sideLeaving = landscapeDepartID != nil && ticket.id != landscapeDepartID
+        let sideOrder = sideLeaveOrder(of: ticket.id)
         HubMarsTicketCard(
             ticket: ticket,
             isLifted: false,
@@ -117,11 +125,15 @@ struct TicketStackView: View {
             occupancyMarks: occupancyMarks,
             onSelect: { onFocusTicket(ticket.id) },
             onDismissLift: onDismissFocus,
-            onDeckSwipeEnded: { action in
+            onDeckSwipeEnded: { action, translationX in
                 switch action {
                 case .board:
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    onBoard(ticket)
+                    if let onBoardSwiped {
+                        onBoardSwiped(ticket, translationX)
+                    } else {
+                        onBoard(ticket)
+                    }
                 case .delete:
                     onDelete(ticket)
                 case .snap:
@@ -135,7 +147,17 @@ struct TicketStackView: View {
             anchor: .center,
             perspective: 0.65
         )
-        .opacity(isHidden || isFocused ? 0 : (peerFocused ? MarsTicketSpec.HubStack.focusPeerOpacity : 1))
+        .offset(x: sideLeaving ? HubLandscapeDepartTimeline.sideLeaveShift : 0)
+        .opacity(
+            sideLeaving
+                ? 0
+                : (isHidden || isFocused ? 0 : (peerFocused ? MarsTicketSpec.HubStack.focusPeerOpacity : 1))
+        )
+        .animation(
+            .easeIn(duration: HubLandscapeDepartTimeline.sideLeaveDuration)
+                .delay(sideLeaving ? Double(sideOrder) * HubLandscapeDepartTimeline.sideLeaveStagger : 0),
+            value: landscapeDepartID
+        )
         .allowsHitTesting(!isHidden && !isFocused && !blockPeerHits)
         .accessibilityHidden(isHidden || isFocused)
         .accessibilityAction(named: "詳細") { onOpenDetail(ticket) }
@@ -155,6 +177,18 @@ struct TicketStackView: View {
             }
             Button("削除", role: .destructive) { onDelete(ticket) }
         }
+    }
+
+    /// 選んだ切符を除いた並びの番号。0 始まり。
+    private func sideLeaveOrder(of ticketID: UUID) -> Int {
+        guard let landscapeDepartID, ticketID != landscapeDepartID else { return 0 }
+        var order = 0
+        for ticket in tickets {
+            if ticket.id == landscapeDepartID { continue }
+            if ticket.id == ticketID { return order }
+            order += 1
+        }
+        return 0
     }
 }
 
