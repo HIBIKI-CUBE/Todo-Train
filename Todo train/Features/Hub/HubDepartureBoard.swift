@@ -28,6 +28,8 @@ struct HubDepartureBoard: View {
     /// 乗車を始められる状態か（運行中など）。予約が無いときは、これに関わらず押せない。
     var canDepart: Bool = true
     var departDisabledReason: String?
+    /// 横持ちの 2 カラムでは予約に入る操作を止める。縦持ちと狭い分割では押せる。
+    var reserveEnabled: Bool = true
     /// nil なら押し棒は飾り（予約モードの複製など）。
     var onDepart: (() -> Void)?
     /// 予約モードで、入れる位置（行のあいだの番号。0 が先頭、予約の本数が末尾）。nil なら印も隙間も出さない。
@@ -230,6 +232,8 @@ struct HubDepartureBoard: View {
                 )
             }
             .buttonStyle(.plain)
+            .disabled(!reserveEnabled)
+            .opacity(reserveEnabled ? 1 : 0.4)
             .accessibilityLabel(isReserving ? "完了" : Self.reserveButtonTitle(count: reservations.count))
             .accessibilityHint(isReserving ? "予約モードを閉じます。" : "予約を置く画面を開きます。")
         }

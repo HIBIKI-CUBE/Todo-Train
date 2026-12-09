@@ -19,6 +19,8 @@ struct HubTicketPresentLayer: View {
     let ticket: Ticket
     let size: CGSize
     let overlaySize: CGSize
+    /// Wide landscape columns. Nil keeps the ticket, sign, and plate on the portrait center line.
+    var landscape: HubLandscapeLayout.Columns? = nil
     let slotLocal: CGRect
     let sourceTilt: Double
     var isPuttingBack: Bool
@@ -51,8 +53,32 @@ struct HubTicketPresentLayer: View {
         return MarsTicketSpec.HubStack.focusPeerOpacity
     }
 
-    private var restCenter: CGPoint {
+    private var overlayCenter: CGPoint {
         CGPoint(x: overlaySize.width / 2, y: overlaySize.height / 2)
+    }
+
+    /// Portrait rest is the overlay center. Landscape rest is the right column's center.
+    private var restCenter: CGPoint {
+        landscapePlacement?.ticketCenter ?? overlayCenter
+    }
+
+    /// The ticket and covers are still framed on the overlay center, then shifted to `restCenter`.
+    private var restShift: CGSize {
+        CGSize(
+            width: restCenter.x - overlayCenter.x,
+            height: restCenter.y - overlayCenter.y
+        )
+    }
+
+    private var landscapePlacement: HubLandscapeLayout.PresentPlacement? {
+        guard let landscape else { return nil }
+        return HubLandscapeLayout.presentPlacement(
+            overlaySize: overlaySize,
+            columns: landscape,
+            ticketSize: size,
+            signHeight: signHeight,
+            plateHeight: plateHeight
+        )
     }
 
     private var slotPose: CGSize {
@@ -100,32 +126,56 @@ struct HubTicketPresentLayer: View {
                 coverClone(cover, occupancyMarks: occupancyMarks)
             }
 
-            HubDepartLEDSign(
-                canBoard: canBoard,
-                ticketWidth: size.width,
-                ticketHeight: size.height
-            )
-            .offset(
-                y: -(size.height / 2 + MarsTicketSpec.HubStack.departSignGap + signHeight / 2)
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .opacity(looksSettled ? 1 : 0)
-            .allowsHitTesting(false)
-
-            if showsBoardingForecastPlate {
-                HubBoardingForecastPlate(
-                    ticket: ticket,
-                    ticketWidth: size.width,
-                    plateHeight: plateHeight,
-                    playReveal: looksSettled
+            if let placement = landscapePlacement {
+                HubDepartLEDSign(
+                    canBoard: canBoard,
+                    ticketWidth: placement.signFrame.width,
+                    ticketHeight: size.height
                 )
-                .id(ticket.id)
+                .position(x: placement.signFrame.midX, y: placement.signFrame.midY)
+                .landscapeReveal(settled: looksSettled)
+                .allowsHitTesting(false)
+
+                if let plateFrame = placement.plateFrame {
+                    HubBoardingForecastPlate(
+                        ticket: ticket,
+                        ticketWidth: plateFrame.width,
+                        plateHeight: plateHeight,
+                        playReveal: looksSettled
+                    )
+                    .id(ticket.id)
+                    .position(x: plateFrame.midX, y: plateFrame.midY)
+                    .landscapeReveal(settled: looksSettled)
+                    .allowsHitTesting(looksSettled)
+                }
+            } else {
+                HubDepartLEDSign(
+                    canBoard: canBoard,
+                    ticketWidth: size.width,
+                    ticketHeight: size.height
+                )
                 .offset(
-                    y: size.height / 2 + MarsTicketSpec.HubStack.departSignGap + plateHeight / 2
+                    y: -(size.height / 2 + MarsTicketSpec.HubStack.departSignGap + signHeight / 2)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .opacity(looksSettled ? 1 : 0)
-                .allowsHitTesting(looksSettled)
+                .allowsHitTesting(false)
+
+                if showsBoardingForecastPlate {
+                    HubBoardingForecastPlate(
+                        ticket: ticket,
+                        ticketWidth: size.width,
+                        plateHeight: plateHeight,
+                        playReveal: looksSettled
+                    )
+                    .id(ticket.id)
+                    .offset(
+                        y: size.height / 2 + MarsTicketSpec.HubStack.departSignGap + plateHeight / 2
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .opacity(looksSettled ? 1 : 0)
+                    .allowsHitTesting(looksSettled)
+                }
             }
         }
         .onAppear {
@@ -195,7 +245,10 @@ struct HubTicketPresentLayer: View {
             )
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .offset(x: displayedPose.width, y: displayedPose.height)
+        .offset(
+            x: displayedPose.width + restShift.width,
+            y: displayedPose.height + restShift.height
+        )
         .gesture(looksSettled ? holdDrag : nil)
     }
 
@@ -229,8 +282,8 @@ struct HubTicketPresentLayer: View {
         .accessibilityHidden(true)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .offset(
-            x: cover.slotLocal.midX - restCenter.x,
-            y: cover.slotLocal.midY - restCenter.y
+            x: cover.slotLocal.midX - restCenter.x + restShift.width,
+            y: cover.slotLocal.midY - restCenter.y + restShift.height
         )
         .opacity(coverOpacity)
         .transaction { $0.animation = nil }
@@ -261,6 +314,26 @@ struct HubTicketPresentLayer: View {
                     }
                 }
             }
+    }
+}
+
+private extension View {
+    /// Sign and plate slide in from the left after the ticket settles, and leave on the same curves.
+    func landscapeReveal(settled: Bool) -> some View {
+        opacity(settled ? 1 : 0)
+            .animation(
+                settled
+                    ? .easeOut(duration: 0.2).delay(0.06)
+                    : .easeInOut(duration: 0.18),
+                value: settled
+            )
+            .offset(x: settled ? 0 : -14)
+            .animation(
+                settled
+                    ? .timingCurve(0.2, 0.9, 0.3, 1, duration: 0.22).delay(0.06)
+                    : .timingCurve(0.4, 0, 0.6, 1, duration: 0.2),
+                value: settled
+            )
     }
 }
 
