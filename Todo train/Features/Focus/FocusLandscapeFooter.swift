@@ -100,7 +100,6 @@ struct FocusLandscapeFooter: View {
                 .foregroundStyle(Color.white.opacity(0.86))
         }
         .frame(width: plannedX, alignment: .trailing)
-        .frame(maxWidth: .infinity, alignment: .trailing)
         .overlay(alignment: .topTrailing) {
             Rectangle()
                 .fill(Color.white.opacity(0.55))
