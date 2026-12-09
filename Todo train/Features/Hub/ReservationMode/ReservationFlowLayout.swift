@@ -213,6 +213,29 @@ extension ReservationFlowLayout {
             )
         }
 
+        /// 左カラムの座標で測った掲示板の枠を、キャンバス座標へ移す。左カラムの原点はキャンバスの原点と同じ。
+        /// 左カラムが `.offset(x:)` で動いていても、左カラムの座標で測った値は動かない。
+        static func boardCanvasFrame(frameInLeftColumn: CGRect, leftColumnOriginInCanvas: CGPoint) -> CGRect {
+            CGRect(
+                x: frameInLeftColumn.minX + leftColumnOriginInCanvas.x,
+                y: frameInLeftColumn.minY + leftColumnOriginInCanvas.y,
+                width: frameInLeftColumn.width,
+                height: frameInLeftColumn.height
+            )
+        }
+
+        /// 層のローカル座標での掲示板と、その右端に付くスロット板の枠。
+        static func boardAndSlotRects(boardInCanvas: CGRect, overlayInCanvas: CGRect) -> (board: CGRect, slot: CGRect) {
+            let board = localRect(boardInCanvas, overlayInCanvas: overlayInCanvas)
+            let slot = CGRect(x: board.maxX, y: board.minY, width: slotPlateWidth, height: board.height)
+            return (board, slot)
+        }
+
+        /// 掲示板とスロット板が、層の幅の内側に収まっているか。外れていたら実測の枠を使わない。
+        static func isBoardGroupVisible(board: CGRect, overlayWidth: CGFloat) -> Bool {
+            board.minX >= -1 && board.maxX + slotPlateWidth <= overlayWidth + 1
+        }
+
         /// 切符の流れの中心 x（層のローカル座標）。右カラムの切符の中心と同じ位置。
         static func flowCenterLocalX(columnsLeft: CGFloat, columnsRight: CGFloat, overlayInCanvas: CGRect) -> CGFloat {
             flowCenterX(columnsLeft: columnsLeft, columnsRight: columnsRight) - overlayInCanvas.minX

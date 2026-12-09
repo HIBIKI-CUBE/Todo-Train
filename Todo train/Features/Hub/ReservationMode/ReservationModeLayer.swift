@@ -1141,18 +1141,26 @@ extension ReservationModeLayer {
                 return geo.frame(in: .named(HubTicketCanvas.spaceName))
             }()
             let boardStart: CGRect = {
-                if !boardFrameInCanvas.isNull, boardFrameInCanvas.width > 1, boardFrameInCanvas.height > 1 {
-                    return ReservationFlowLayout.Landscape.localRect(
-                        boardFrameInCanvas,
-                        overlayInCanvas: overlayInCanvas
-                    )
-                }
-                return CGRect(
-                    x: HubLandscapeLayout.boardLeading - overlayInCanvas.minX,
+                let noFrameFallback = CGRect(
+                    x: (columns.left - (columns.boardWidth + HubLandscapeLayout.boardLeading)) / 2
+                        + HubLandscapeLayout.boardLeading - overlayInCanvas.minX,
                     y: TrainTheme.Space.sm - overlayInCanvas.minY,
                     width: columns.boardWidth,
                     height: HubDepartureBoard.Layout.boardHeight
                 )
+                if !boardFrameInCanvas.isNull, boardFrameInCanvas.width > 1, boardFrameInCanvas.height > 1 {
+                    let measured = ReservationFlowLayout.Landscape.boardAndSlotRects(
+                        boardInCanvas: boardFrameInCanvas,
+                        overlayInCanvas: overlayInCanvas
+                    ).board
+                    if ReservationFlowLayout.Landscape.isBoardGroupVisible(
+                        board: measured,
+                        overlayWidth: overlaySize.width
+                    ) {
+                        return measured
+                    }
+                }
+                return noFrameFallback
             }()
             let boardHeight = measuredBoardHeight > 1 ? measuredBoardHeight : max(1, boardStart.height)
             let boardTopY = isChromeExpanded
@@ -1248,6 +1256,23 @@ extension ReservationModeLayer {
                     .offset(x: slotTrailingX)
                 }
             }
+            #if DEBUG
+            .overlay(alignment: .bottomLeading) {
+                Text("""
+                boardFrameInCanvas \(String(describing: boardFrameInCanvas))
+                boardStart \(String(describing: boardStart))
+                overlayInCanvas \(String(describing: overlayInCanvas))
+                canvasOriginInGlobal \(String(describing: canvasOriginInGlobal))
+                slotTrailingX \(slotTrailingX)
+                """)
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(4)
+                .background(Color.black.opacity(0.6))
+                .padding(.leading, 80)
+                .allowsHitTesting(false)
+            }
+            #endif
             .frame(width: overlaySize.width, height: overlaySize.height, alignment: .topLeading)
             .animation(ReservationMotion.toggle, value: isReserving)
             .onAppear {

@@ -372,6 +372,60 @@ struct ReservationLandscapeTests {
         #expect(slotMidXLocal == 693)
     }
 
+    @Test func boardAndSlotRects_mapsHubMeasuredBoardOnIPhone18ProMaxLandscape() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayInCanvas = layout.overlayInCanvas(
+            overlayInGlobal: CGRect(x: 0, y: 0, width: 956, height: 440),
+            canvasOriginInGlobal: CGPoint(x: 62, y: 32)
+        )
+        let boardInCanvas = CGRect(x: 30, y: 8, width: 378, height: 230)
+        let rects = layout.boardAndSlotRects(boardInCanvas: boardInCanvas, overlayInCanvas: overlayInCanvas)
+        #expect(rects.board.minX == 92)
+        #expect(rects.board.width == 378)
+        #expect(rects.slot.minX == rects.board.maxX)
+        #expect(rects.slot.minX == 470)
+        #expect(rects.slot.width == 46)
+        #expect(rects.slot.height == rects.board.height)
+    }
+
+    @Test func boardCanvasFrame_ignoresCanvasShiftFromLeftColumnOffset() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let frameInLeftColumn = CGRect(x: 30, y: 8, width: 378, height: 230)
+        let canvasFrame = layout.boardCanvasFrame(
+            frameInLeftColumn: frameInLeftColumn,
+            leftColumnOriginInCanvas: .zero
+        )
+        #expect(canvasFrame.minX == 30)
+        // キャンバス座標で測ると leftShiftX（最大 −520）が x に入り −490 になるが、左カラム座標の 30 はそのまま 30。
+        let shiftedCanvasMeasurement = CGRect(x: -490, y: 8, width: 378, height: 230)
+        #expect(shiftedCanvasMeasurement.minX != canvasFrame.minX)
+    }
+
+    @Test func isBoardGroupVisible_rejectsOffscreenMeasuredBoard() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayWidth: CGFloat = 956
+        let escapedLeft = CGRect(x: -405, y: 0, width: 378, height: 230)
+        #expect(!layout.isBoardGroupVisible(board: escapedLeft, overlayWidth: overlayWidth))
+        let valid = CGRect(x: 92, y: 0, width: 378, height: 230)
+        #expect(layout.isBoardGroupVisible(board: valid, overlayWidth: overlayWidth))
+        let escapedRight = CGRect(x: 600, y: 0, width: 378, height: 230)
+        #expect(!layout.isBoardGroupVisible(board: escapedRight, overlayWidth: overlayWidth))
+    }
+
+    @Test func boardAndSlotRects_holdWithZeroSafeAreaInset() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayInCanvas = layout.overlayInCanvas(
+            overlayInGlobal: CGRect(x: 0, y: 0, width: 956, height: 440),
+            canvasOriginInGlobal: CGPoint(x: 0, y: 32)
+        )
+        let boardInCanvas = CGRect(x: 8, y: 8, width: 378, height: 230)
+        let rects = layout.boardAndSlotRects(boardInCanvas: boardInCanvas, overlayInCanvas: overlayInCanvas)
+        #expect(rects.board.minX == 8)
+        #expect(rects.board.width == 378)
+        #expect(rects.slot.minX == rects.board.maxX)
+        #expect(rects.slot.width == 46)
+    }
+
     @Test func localRect_boardAndFlowCenter_holdWithZeroSafeAreaInset() {
         let layout = ReservationFlowLayout.Landscape.self
         let overlayInCanvas = layout.overlayInCanvas(
