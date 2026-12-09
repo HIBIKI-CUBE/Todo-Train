@@ -5,6 +5,17 @@
 
 import SwiftUI
 
+private struct FocusControlTrailingInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var focusControlTrailingInset: CGFloat {
+        get { self[FocusControlTrailingInsetKey.self] }
+        set { self[FocusControlTrailingInsetKey.self] = newValue }
+    }
+}
+
 enum FocusControlLayout {
     static func equalRowHeight(total: CGFloat, rows: Int) -> CGFloat {
         let lines = CGFloat(rows - 1) * FocusPanel.hairlineWidth
@@ -48,6 +59,7 @@ struct FocusControlLabel: View {
     let prominence: FocusControlProminence
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.focusControlTrailingInset) private var focusControlTrailingInset
 
     var body: some View {
         let compact = verticalSizeClass == .compact
@@ -74,6 +86,7 @@ struct FocusControlLabel: View {
                 .padding(.horizontal, 12)
             }
         }
+        .padding(.trailing, focusControlTrailingInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
