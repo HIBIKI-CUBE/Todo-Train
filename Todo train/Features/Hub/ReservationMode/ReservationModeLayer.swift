@@ -1145,6 +1145,12 @@ extension ReservationModeLayer {
                 )
             }()
             let boardHeight = measuredBoardHeight > 1 ? measuredBoardHeight : max(1, boardStart.height)
+            let boardTopY = isChromeExpanded
+                ? ReservationFlowLayout.Landscape.centeredBoardTop(
+                    overlayHeight: overlaySize.height,
+                    boardHeight: boardHeight
+                )
+                : boardStart.minY
             let boardTrailingX = boardStart.maxX
             let slitCenterX = ReservationFlowLayout.Landscape.slitCenterX(boardTrailingX: boardTrailingX)
             let slitTrailingX = ReservationFlowLayout.Landscape.slitTrailingX(boardTrailingX: boardTrailingX)
@@ -1154,17 +1160,18 @@ extension ReservationModeLayer {
                     columnsLeft: columns.left,
                     columnsRight: columns.right
                 ) - overlayInCanvas.minX,
-                y: boardStart.minY + boardHeight / 2
+                y: boardTopY + boardHeight / 2
             )
             let stackWidth = deckContainerWidth > 1 ? deckContainerWidth : columns.right
             let stackCardSize = TrainLayout.ticketFaceSize(containerWidth: stackWidth)
             let hintTopY = ReservationFlowLayout.Landscape.hintTopY(
-                boardBottomY: boardStart.minY + boardHeight
+                boardBottomY: boardTopY + boardHeight
             )
 
             ZStack(alignment: .topLeading) {
                 landscapeBoardAndSlot(
                     boardStart: boardStart,
+                    boardTopY: boardTopY,
                     boardHeight: boardHeight,
                     slitCenterX: slitCenterX,
                     flowCenterX: flowCenter.x
@@ -1264,6 +1271,7 @@ extension ReservationModeLayer {
 
     private func landscapeBoardAndSlot(
         boardStart: CGRect,
+        boardTopY: CGFloat,
         boardHeight: CGFloat,
         slitCenterX: CGFloat,
         flowCenterX: CGFloat
@@ -1309,7 +1317,7 @@ extension ReservationModeLayer {
             width: boardStart.width + ReservationFlowLayout.Landscape.slotPlateWidth,
             alignment: .leading
         )
-        .offset(x: boardStart.minX, y: boardStart.minY)
+        .offset(x: boardStart.minX, y: boardTopY)
     }
 
     private func landscapeHintBand(boardStart: CGRect, hintTopY: CGFloat) -> some View {

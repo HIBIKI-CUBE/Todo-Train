@@ -159,10 +159,11 @@ struct HubDotBoardWindow: View {
                 let frame = HubDotBoardComposer.compose(input, geometry: geometry, cache: renderer.sprites)
                 if let lattice = renderer.lattice(for: geometry) {
                     Image(decorative: lattice, scale: geometry.scale)
+                        .resizable()
                         .interpolation(.none)
                 }
                 if let lit = renderer.lit(frame, geometry: geometry) {
-                    let image = Image(decorative: lit, scale: geometry.scale).interpolation(.none)
+                    let image = Image(decorative: lit, scale: geometry.scale).resizable().interpolation(.none)
                     image
                     image
                         .blur(radius: 1.4)

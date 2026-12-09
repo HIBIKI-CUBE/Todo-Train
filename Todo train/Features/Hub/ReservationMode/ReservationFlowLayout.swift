@@ -197,6 +197,10 @@ extension ReservationFlowLayout {
             boardBottomY + hintGapBelowBoard
         }
 
+        static func centeredBoardTop(overlayHeight: CGFloat, boardHeight: CGFloat) -> CGFloat {
+            (overlayHeight - boardHeight) / 2
+        }
+
         static func slitTop(plateHeight: CGFloat) -> CGFloat {
             (plateHeight - ReservationFlowLayout.slitWidth) / 2
         }
