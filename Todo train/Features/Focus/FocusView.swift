@@ -30,10 +30,9 @@ struct FocusView: View {
     @State private var positionCheckPercent = 0
     @State private var positionCheckTouching = false
 
-    /// Portrait: controls take ~38% of height. Compact: right pane ~40% of width.
+    /// Portrait: controls take ~38% of height.
     private let portraitControlFraction: CGFloat = 0.38
     private let expandedPortraitControlFraction: CGFloat = 0.44
-    private let compactControlFraction: CGFloat = 0.46
 
     var body: some View {
         ZStack {
@@ -136,7 +135,12 @@ struct FocusView: View {
 
     private func compactDashboard(proxy: GeometryProxy) -> some View {
         let size = proxy.size
-        let controlWidth = size.width * compactControlFraction
+        let isReestimating = sessionManager.reestimateRequest != nil
+        let controlWidth = FocusLandscapeLayout.controlColumnWidth(
+            containerWidth: size.width,
+            trailingInset: proxy.safeAreaInsets.trailing,
+            isReestimating: isReestimating
+        )
         return HStack(spacing: 0) {
             VStack(spacing: 0) {
                 headerStrip
@@ -151,9 +155,14 @@ struct FocusView: View {
             FocusControlVerticalDivider()
 
             controlSection
+                .environment(
+                    \.focusControlTrailingInset,
+                    isReestimating ? 0 : proxy.safeAreaInsets.trailing
+                )
                 .frame(width: controlWidth)
                 .frame(maxHeight: .infinity)
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isReestimating)
         .background(FocusPanel.fill.ignoresSafeArea(edges: .trailing))
         .padding(.trailing, -proxy.safeAreaInsets.trailing)
         .safeAreaPadding(.leading, 4)
@@ -285,24 +294,33 @@ struct FocusView: View {
                     homeBandLit: positionHomeBandLit(at: context.date)
                 )
 
-                HStack(spacing: TrainTheme.Space.md) {
-                    Text(deadlineLabel(remaining: remaining, now: context.date))
-                        .font(.system(size: 15, weight: .semibold, design: .default))
-                        .foregroundStyle(FocusPanel.muted)
-                        .monospacedDigit()
+                Group {
+                    if verticalSizeClass == .compact {
+                        FocusLandscapeFooter(
+                            minutes: landscapeFooterMinutes,
+                            deadline: context.date.addingTimeInterval(remainingInterval)
+                        )
+                    } else {
+                        HStack(spacing: TrainTheme.Space.md) {
+                            Text(deadlineLabel(remaining: remaining, now: context.date))
+                                .font(.system(size: 15, weight: .semibold, design: .default))
+                                .foregroundStyle(FocusPanel.muted)
+                                .monospacedDigit()
 
-                    Spacer(minLength: 0)
+                            Spacer(minLength: 0)
 
-                    if let meta = estimateMetaText {
-                        Text(meta)
-                            .font(.system(size: 14, weight: .medium, design: .default))
-                            .foregroundStyle(FocusPanel.muted)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            if let meta = estimateMetaText {
+                                Text(meta)
+                                    .font(.system(size: 14, weight: .medium, design: .default))
+                                    .foregroundStyle(FocusPanel.muted)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
             }
             .background(FocusPanel.fill)
         }
@@ -467,6 +485,14 @@ struct FocusView: View {
         return "見積もり \(estimate / 60)分 · 予定 \(budget / 60)分"
     }
 
+    private var landscapeFooterMinutes: FocusLandscapeFooter.Minutes? {
+        guard let session = sessionManager.activeSession else { return nil }
+        return FocusLandscapeFooter.minutesPair(
+            estimateSeconds: session.estimatedSecondsAtStart,
+            budgetSeconds: session.activeBudgetSeconds
+        )
+    }
+
     private var cabinPhase: FocusTimerPhase {
         instrumentPhase(remaining: sessionManager.remainingSeconds)
     }
@@ -482,9 +508,12 @@ struct FocusView: View {
     }
 
     private func timerFontSize(in size: CGSize) -> CGFloat {
+        if verticalSizeClass == .compact {
+            return FocusLandscapeLayout.timerFontSize(in: size)
+        }
         let byWidth = size.width * 0.48
         let byHeight = size.height * 0.72
-        let capped: CGFloat = verticalSizeClass == .compact ? 140 : 220
+        let capped: CGFloat = 220
         return min(byWidth, byHeight, capped)
     }
 
