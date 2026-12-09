@@ -9,6 +9,9 @@ import TodoTrainTicketUI
 import UIKit
 
 /// 予約モードの横一列・持ち上げ・吸い込み・排出口の物理状態を持つモデル。
+/// 横持ちは画面の座標を入れ替えて渡す。送りの軸は画面の y、持ち上げの軸は画面の x（負が左の投入口）。
+/// 点 (x, y) は (y, x)、サイズ (w, h) は (h, w)、矩形 (x, y, w, h) は (y, x, h, w)。
+/// centerX は中央の切符の y、flowCenterY は中央の切符の x、slitCenterY はスリット中心の x、slitBottomY はスリットの右の縁の x。liftOffsetY と offsetY は画面の x（左が負）。
 @MainActor
 @Observable
 final class ReservationFlowModel {
@@ -620,6 +623,7 @@ struct ReservationModeLayer: View {
     /// 入れる位置（予約の何番目か）といっしょに渡す。
     let onReserveTicket: (Ticket, Int) -> ReservationFlowModel.ReserveAttemptResult
     let onRemoveReservation: (Ticket) -> [Ticket]
+    let landscapeColumns: HubLandscapeLayout.Columns?
 
     @State private var model: ReservationFlowModel
     /// 選んだ入れる位置（行のあいだの番号）。nil は末尾。入れたあとと、予約モードを出たときに末尾へ戻る。
@@ -638,7 +642,8 @@ struct ReservationModeLayer: View {
         canDepart: Bool = true,
         onToggleReserve: @escaping () -> Void,
         onReserveTicket: @escaping (Ticket, Int) -> ReservationFlowModel.ReserveAttemptResult,
-        onRemoveReservation: @escaping (Ticket) -> [Ticket]
+        onRemoveReservation: @escaping (Ticket) -> [Ticket],
+        landscapeColumns: HubLandscapeLayout.Columns? = nil
     ) {
         self.isReserving = isReserving
         self.stackTickets = stackTickets
@@ -652,6 +657,7 @@ struct ReservationModeLayer: View {
         self.onToggleReserve = onToggleReserve
         self.onReserveTicket = onReserveTicket
         self.onRemoveReservation = onRemoveReservation
+        self.landscapeColumns = landscapeColumns
         // 最初の 1 フレームから切符を並べる。onAppear で後から差すと、初回だけ状態の変化が描画に乗らない。
         _model = State(initialValue: ReservationFlowModel(tickets: stackTickets))
         // 掲示板の高さは本物の掲示板の枠から始める。あとから測り直して投入口の位置が動くのを避ける。
@@ -717,6 +723,16 @@ struct ReservationModeLayer: View {
     }
 
     var body: some View {
+        Group {
+            if let columns = landscapeColumns {
+                landscapeBody(columns: columns)
+            } else {
+                portraitBody
+            }
+        }
+    }
+
+    private var portraitBody: some View {
         GeometryReader { geo in
             let overlaySize = geo.size
             let overlayInCanvas = geo.frame(in: .named(HubTicketCanvas.spaceName))
@@ -1104,5 +1120,348 @@ struct ReservationModeLayer: View {
             x: overlaySize.width / 2,
             y: overlaySize.height - stackCardSize.height / 2 + CGFloat(index) * MarsTicketSpec.HubStack.peekStep
         )
+    }
+}
+
+extension ReservationModeLayer {
+    private func landscapeBody(columns: HubLandscapeLayout.Columns) -> some View {
+        GeometryReader { geo in
+            let overlaySize = geo.size
+            let overlayInCanvas = geo.frame(in: .named(HubTicketCanvas.spaceName))
+            let boardStart: CGRect = {
+                if !boardFrameInCanvas.isNull, boardFrameInCanvas.width > 1, boardFrameInCanvas.height > 1 {
+                    return CGRect(
+                        x: boardFrameInCanvas.minX - overlayInCanvas.minX,
+                        y: boardFrameInCanvas.minY - overlayInCanvas.minY,
+                        width: boardFrameInCanvas.width,
+                        height: boardFrameInCanvas.height
+                    )
+                }
+                return CGRect(
+                    x: HubLandscapeLayout.boardLeading - overlayInCanvas.minX,
+                    y: TrainTheme.Space.sm - overlayInCanvas.minY,
+                    width: columns.boardWidth,
+                    height: HubDepartureBoard.Layout.boardHeight
+                )
+            }()
+            let boardHeight = measuredBoardHeight > 1 ? measuredBoardHeight : max(1, boardStart.height)
+            let boardTrailingX = boardStart.maxX
+            let slitCenterX = ReservationFlowLayout.Landscape.slitCenterX(boardTrailingX: boardTrailingX)
+            let slitTrailingX = ReservationFlowLayout.Landscape.slitTrailingX(boardTrailingX: boardTrailingX)
+            let slotTrailingX = ReservationFlowLayout.Landscape.slotTrailingX(boardTrailingX: boardTrailingX)
+            let flowCenter = CGPoint(
+                x: ReservationFlowLayout.Landscape.flowCenterX(
+                    columnsLeft: columns.left,
+                    columnsRight: columns.right
+                ) - overlayInCanvas.minX,
+                y: boardStart.minY + boardHeight / 2
+            )
+            let stackWidth = deckContainerWidth > 1 ? deckContainerWidth : columns.right
+            let stackCardSize = TrainLayout.ticketFaceSize(containerWidth: stackWidth)
+            let hintTopY = ReservationFlowLayout.Landscape.hintTopY(
+                boardBottomY: boardStart.minY + boardHeight
+            )
+
+            ZStack(alignment: .topLeading) {
+                landscapeBoardAndSlot(
+                    boardStart: boardStart,
+                    boardHeight: boardHeight,
+                    slitCenterX: slitCenterX,
+                    flowCenterX: flowCenter.x
+                )
+
+                landscapeHintBand(boardStart: boardStart, hintTopY: hintTopY)
+
+                landscapeTicketsCanvas(
+                    overlaySize: overlaySize,
+                    overlayInCanvas: overlayInCanvas,
+                    stackCardSize: stackCardSize,
+                    flowCenter: flowCenter,
+                    slitCenterX: slitCenterX
+                )
+
+                if isReserving {
+                    ReservationTouchSurface(
+                        onTouchBegan: { localPoint, time in
+                            let overlayPoint = ReservationFlowLayout.Landscape.canonical(
+                                CGPoint(x: localPoint.x + slotTrailingX, y: localPoint.y)
+                            )
+                            model.handleTouchBegan(
+                                overlayPoint: overlayPoint,
+                                timestamp: time,
+                                centerX: flowCenter.y,
+                                flowCenterY: flowCenter.x
+                            )
+                        },
+                        onTouchMoved: { localPoint, time in
+                            let overlayPoint = ReservationFlowLayout.Landscape.canonical(
+                                CGPoint(x: localPoint.x + slotTrailingX, y: localPoint.y)
+                            )
+                            model.handleTouchMoved(
+                                overlayPoint: overlayPoint,
+                                timestamp: time,
+                                centerX: flowCenter.y,
+                                flowCenterY: flowCenter.x,
+                                slitCenterY: slitCenterX,
+                                slitBottomY: slitTrailingX,
+                                isFull: displayedReservations.count >= SessionManager.nextRideQueueCapacity,
+                                onAttemptReserve: reserveAtMarker
+                            )
+                        },
+                        onTouchEnded: { localPoint, time in
+                            let overlayPoint = ReservationFlowLayout.Landscape.canonical(
+                                CGPoint(x: localPoint.x + slotTrailingX, y: localPoint.y)
+                            )
+                            model.handleTouchEnded(
+                                overlayPoint: overlayPoint,
+                                timestamp: time,
+                                centerX: flowCenter.y,
+                                flowCenterY: flowCenter.x,
+                                slitCenterY: slitCenterX,
+                                isFull: displayedReservations.count >= SessionManager.nextRideQueueCapacity,
+                                onAttemptReserve: reserveAtMarker
+                            )
+                        },
+                        onTouchCancelled: { _, _ in
+                            model.handleTouchCancelled()
+                        }
+                    )
+                    .frame(width: max(0, overlaySize.width - slotTrailingX), height: overlaySize.height)
+                    .offset(x: slotTrailingX)
+                }
+            }
+            .frame(width: overlaySize.width, height: overlaySize.height, alignment: .topLeading)
+            .animation(ReservationMotion.toggle, value: isReserving)
+            .onAppear {
+                model.updateGeometry(slitCenterY: slitCenterX, flowCenterY: flowCenter.x)
+            }
+            .onChange(of: slitCenterX) { _, nextSlit in
+                model.updateGeometry(slitCenterY: nextSlit, flowCenterY: flowCenter.x)
+            }
+            .onChange(of: flowCenter.x) { _, nextCenter in
+                model.updateGeometry(slitCenterY: slitCenterX, flowCenterY: nextCenter)
+            }
+            .onChange(of: isReserving) { _, reserving in
+                requestedInsert = nil
+                if reserving {
+                    model.prepareForEntry(tickets: stackTickets)
+                } else {
+                    model.prepareForExit(latestTickets: stackTickets)
+                }
+            }
+            .onChange(of: stackTickets.map(\.id)) { _, _ in
+                if isReserving {
+                    model.syncExternalTickets(stackTickets)
+                }
+            }
+            .onChange(of: displayedReservations.map(\.id)) { _, _ in
+                // 入れたあと、外したあと、先発が出たあとは、印を末尾へ置き直す。
+                requestedInsert = nil
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func landscapeBoardAndSlot(
+        boardStart: CGRect,
+        boardHeight: CGFloat,
+        slitCenterX: CGFloat,
+        flowCenterX: CGFloat
+    ) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            HubDepartureBoard(
+                reservations: displayedReservations,
+                isReserving: isChromeExpanded,
+                flattensTrailingCorners: isChromeExpanded,
+                canDepart: canDepart,
+                insertPosition: showsInsertMarker ? effectiveInsert : nil,
+                onMoveInsertPosition: { moveInsertMarker(to: $0) },
+                onRemoveReservation: { ticket in
+                    let refreshed = onRemoveReservation(ticket)
+                    if isReserving {
+                        model.ejectTicketFromSlit(
+                            ticket,
+                            refreshedStack: refreshed,
+                            slitCenterY: slitCenterX,
+                            flowCenterY: flowCenterX
+                        )
+                    }
+                },
+                onReserve: onToggleReserve
+            )
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                if height > 1, abs(measuredBoardHeight - height) > 0.5 {
+                    measuredBoardHeight = height
+                }
+            }
+            .zIndex(1)
+            .frame(width: boardStart.width)
+
+            ReservationSlotPlateSide(isFull: isSlotFull)
+                .offset(x: isChromeExpanded ? 0 : -ReservationFlowLayout.Landscape.slotPlateWidth)
+                .frame(width: ReservationFlowLayout.Landscape.slotPlateWidth, height: boardHeight)
+                .clipped()
+                .zIndex(0)
+        }
+        .frame(
+            width: boardStart.width + ReservationFlowLayout.Landscape.slotPlateWidth,
+            alignment: .leading
+        )
+        .offset(x: boardStart.minX, y: boardStart.minY)
+    }
+
+    private func landscapeHintBand(boardStart: CGRect, hintTopY: CGFloat) -> some View {
+        ZStack {
+            if model.showsFullNotice {
+                Text("預かれるのは3本までです。先発が出ると空きます。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .transition(.opacity)
+            } else if !model.flowTickets.isEmpty {
+                VStack(spacing: 4) {
+                    Text("縦に送って選ぶ ・ 左へ払うと投入口へ")
+                    if showsInsertMarker {
+                        Text("印は\(ReservationInsertRules.label(index: effectiveInsert, reservationCount: displayedReservations.count))")
+                            .font(.system(size: 12))
+                            .opacity(0.85)
+                    }
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .opacity(0.9)
+                .multilineTextAlignment(.center)
+                .transition(.opacity)
+            }
+        }
+        .frame(width: boardStart.width, alignment: .top)
+        .offset(x: boardStart.minX, y: hintTopY)
+        .opacity(isChromeExpanded ? 1 : 0)
+        .allowsHitTesting(false)
+    }
+
+    private func landscapeTicketsCanvas(
+        overlaySize: CGSize,
+        overlayInCanvas: CGRect,
+        stackCardSize: CGSize,
+        flowCenter: CGPoint,
+        slitCenterX: CGFloat
+    ) -> some View {
+        let count = model.flowTickets.count
+        let baseScale = ReservationFlowLayout.baseScale(stackCardWidth: stackCardSize.width)
+        let perspective = ReservationFlowLayout.perspective(for: stackCardSize)
+
+        return ZStack {
+            ForEach(Array(model.flowTickets.enumerated()), id: \.element.id) { index, ticket in
+                let isSwallowing = model.swallowingTicket?.ticket.id == ticket.id
+                let isEjecting = model.ejectingTicketID == ticket.id
+                let isLifted = model.liftingTicketID == ticket.id && model.isLifting
+                let isReturningLift = model.liftingTicketID == ticket.id && !model.isLifting && model.liftOffsetY != 0
+                let shouldClipAtSlit = isFlowExpanded && (isSwallowing || isEjecting || isLifted || isReturningLift)
+
+                let distance = CGFloat(index) - model.carouselPosition
+                let pose = ReservationFlowLayout.Landscape.cardPose(distance: distance)
+                let slotCenter = stackSlotCenter(
+                    for: ticket.id,
+                    index: index,
+                    overlayInCanvas: overlayInCanvas,
+                    overlaySize: overlaySize,
+                    stackCardSize: stackCardSize
+                )
+                let stackTilt = TicketStackLayout.tiltDegrees(index: index, count: count)
+
+                let targetY: CGFloat = {
+                    guard isFlowExpanded else { return slotCenter.y }
+                    if isSwallowing || isEjecting || isLifted || isReturningLift {
+                        return flowCenter.y
+                    }
+                    return flowCenter.y + pose.offsetY
+                }()
+
+                let targetX: CGFloat = {
+                    guard isFlowExpanded else { return slotCenter.x }
+                    if isSwallowing, let swallowing = model.swallowingTicket {
+                        return flowCenter.x + swallowing.offsetY
+                    }
+                    if isEjecting {
+                        return flowCenter.x + model.ejectingOffsetY
+                    }
+                    if isLifted || isReturningLift {
+                        return flowCenter.x + model.liftOffsetY
+                    }
+                    return flowCenter.x
+                }()
+
+                let isElevated = isLifted || isSwallowing
+
+                let flowScale: CGFloat = {
+                    guard isFlowExpanded else { return 1 }
+                    if isSwallowing || isEjecting || isLifted || isReturningLift {
+                        return baseScale
+                    }
+                    return baseScale * pose.scaleFactor
+                }()
+
+                let tilt: Double = {
+                    guard isFlowExpanded else { return 0 }
+                    if isSwallowing || isEjecting || isLifted || isReturningLift {
+                        return 0
+                    }
+                    return pose.tiltDegrees
+                }()
+
+                let zIndex: Double = {
+                    guard isFlowExpanded else { return Double(index) }
+                    if isSwallowing { return 2100 }
+                    if isEjecting { return 2050 }
+                    if isLifted || isReturningLift { return 2000 }
+                    return pose.zIndex
+                }()
+
+                MarsTicketView(
+                    content: MarsTicketContent(ticket: ticket),
+                    density: .hub,
+                    occupancyMarks: marsOccupancyMarks
+                )
+                .equatable()
+                .frame(width: stackCardSize.width, height: stackCardSize.height)
+                .scaleEffect(isElevated ? ReservationFlowLayout.liftScaleMultiplier : 1)
+                .shadow(
+                    color: .black.opacity(isElevated ? 0.28 : 0.18),
+                    radius: isElevated ? 18 : 10,
+                    y: isElevated ? 12 : 5
+                )
+                .animation(ReservationMotion.liftEmphasis, value: isElevated)
+                .scaleEffect(flowScale)
+                .rotation3DEffect(
+                    .degrees(isFlowExpanded ? 0 : stackTilt),
+                    axis: (x: 1, y: 0, z: 0),
+                    anchor: .center,
+                    perspective: 0.65
+                )
+                .rotation3DEffect(
+                    .degrees(tilt),
+                    axis: (x: 1, y: 0, z: 0),
+                    anchor: .center,
+                    perspective: perspective
+                )
+                .position(x: targetX, y: targetY)
+                .frame(width: overlaySize.width, height: overlaySize.height, alignment: .topLeading)
+                .mask(alignment: .leading) {
+                    Rectangle()
+                        .frame(
+                            width: overlaySize.width * 2,
+                            height: overlaySize.height * 3
+                        )
+                        .offset(x: shouldClipAtSlit ? max(0, slitCenterX) : -overlaySize.width)
+                        .transaction { $0.animation = nil }
+                }
+                .zIndex(zIndex)
+            }
+        }
+        .frame(width: overlaySize.width, height: overlaySize.height)
+        .allowsHitTesting(false)
     }
 }

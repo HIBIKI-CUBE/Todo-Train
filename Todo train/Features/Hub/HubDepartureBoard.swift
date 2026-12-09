@@ -23,12 +23,13 @@ struct HubDepartureBoard: View {
     let reservations: [Ticket]
     var isReserving: Bool = false
     var flattensBottomCorners: Bool = false
+    var flattensTrailingCorners: Bool = false
     /// 発車を押したあと。nil なら待っている。
     var departure: HubDeparture?
     /// 乗車を始められる状態か（運行中など）。予約が無いときは、これに関わらず押せない。
     var canDepart: Bool = true
     var departDisabledReason: String?
-    /// 横持ちの 2 カラムでは予約に入る操作を止める。縦持ちと狭い分割では押せる。
+    /// false のとき、予約ボタンを押せなくして不透明度を下げる。
     var reserveEnabled: Bool = true
     /// nil なら押し棒は飾り（予約モードの複製など）。
     var onDepart: (() -> Void)?
@@ -129,8 +130,8 @@ struct HubDepartureBoard: View {
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: Layout.cornerRadius,
             bottomLeadingRadius: bottomRadius,
-            bottomTrailingRadius: bottomRadius,
-            topTrailingRadius: Layout.cornerRadius,
+            bottomTrailingRadius: flattensTrailingCorners ? 0 : bottomRadius,
+            topTrailingRadius: flattensTrailingCorners ? 0 : Layout.cornerRadius,
             style: .continuous
         )
         VStack(spacing: 0) {

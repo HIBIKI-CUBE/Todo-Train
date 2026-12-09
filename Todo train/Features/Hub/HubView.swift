@@ -40,6 +40,8 @@ struct HubView: View {
     @State private var hubDepartureTask: Task<Void, Never>?
     @State private var isPuttingBack = false
     @State private var isReserving = false
+    /// 横持ち 2 カラムの列幅。nil は縦持ちか、2 カラムに落ちない横持ち。
+    @State private var reservationLandscapeColumns: HubLandscapeLayout.Columns?
     @State private var isReservationLayerMounted = false
     @State private var reservationExitTask: Task<Void, Never>?
     @State private var reservationEnterTask: Task<Void, Never>?
@@ -153,6 +155,11 @@ struct HubView: View {
         verticalSizeClass == .compact
     }
 
+    /// 縦持ちの予約中だけ、ナビとツールバーを隠す。横持ちの 2 カラムでは出し続ける。
+    private var reservationHidesChrome: Bool {
+        isReserving && reservationLandscapeColumns == nil
+    }
+
     /// Ticket lift does not hide chrome (toolbar(.hidden) mid-flight caused layout がくつき).
     /// Focus cover is the mode cut — no extra black wait on Hub.
 
@@ -188,10 +195,13 @@ struct HubView: View {
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                .onChange(of: columns, initial: true) { _, next in
+                    reservationLandscapeColumns = next
+                }
             }
             .coordinateSpace(.named(HubTicketCanvas.spaceName))
             .background {
-                ReservationChromeBridge(isReserving: isReserving) { topY in
+                ReservationChromeBridge(isReserving: reservationHidesChrome) { topY in
                     topBarTopInWindow = topY
                 }
                 .frame(width: 0, height: 0)
@@ -209,9 +219,9 @@ struct HubView: View {
                     sessionManager.syncServiceDayForBoarding(at: sessionManager.clock.now)
                     openPanelFromHub()
                 }
-                .opacity(isReserving ? 0 : 1)
-                .disabled(isReserving)
-                .animation(ReservationMotion.chrome, value: isReserving)
+                .opacity(reservationHidesChrome ? 0 : 1)
+                .disabled(reservationHidesChrome)
+                .animation(ReservationMotion.chrome, value: reservationHidesChrome)
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
@@ -230,9 +240,9 @@ struct HubView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .accessibilityLabel("その他")
-                .opacity(isReserving ? 0 : 1)
-                .disabled(isReserving)
-                .animation(ReservationMotion.chrome, value: isReserving)
+                .opacity(reservationHidesChrome ? 0 : 1)
+                .disabled(reservationHidesChrome)
+                .animation(ReservationMotion.chrome, value: reservationHidesChrome)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -241,9 +251,9 @@ struct HubView: View {
                     Image(systemName: "plus")
                 }
                 .accessibilityLabel("切符を追加")
-                .opacity(isReserving ? 0 : 1)
-                .disabled(isReserving)
-                .animation(ReservationMotion.chrome, value: isReserving)
+                .opacity(reservationHidesChrome ? 0 : 1)
+                .disabled(reservationHidesChrome)
+                .animation(ReservationMotion.chrome, value: reservationHidesChrome)
             }
         }
         .navigationTitle("Todo train")
@@ -366,6 +376,9 @@ struct HubView: View {
                 endedServiceStartedAt = nil
             }
         }
+        .onChange(of: reservationLandscapeColumns != nil) { _, _ in
+            dismissReservationModeImmediately()
+        }
         .onChange(of: isFocusCoverPresented) { _, presented in
             if presented {
                 dismissReservationModeImmediately()
@@ -383,9 +396,9 @@ struct HubView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             focusUndoBannerInset
-                .opacity(isReserving ? 0 : 1)
-                .allowsHitTesting(!isReserving)
-                .animation(ReservationMotion.chrome, value: isReserving)
+                .opacity(reservationHidesChrome ? 0 : 1)
+                .allowsHitTesting(!reservationHidesChrome)
+                .animation(ReservationMotion.chrome, value: reservationHidesChrome)
         }
         .animation(TrainTheme.Motion.soft, value: sessionManager.focusUndoOffer?.eventID)
     }
@@ -412,7 +425,8 @@ struct HubView: View {
                 onRemoveReservation: { ticket in
                     clearReservation(ticket)
                     return stackTickets
-                }
+                },
+                landscapeColumns: reservationLandscapeColumns
             )
         }
     }
@@ -520,8 +534,7 @@ struct HubView: View {
                     arrivalGapBanner
                     departureBoard(
                         reservations: reservations,
-                        isLandscapeLifted: isLandscapeLifted,
-                        reserveEnabled: false
+                        isLandscapeLifted: isLandscapeLifted
                     )
                     .frame(width: columns.boardWidth)
                     .padding(.leading, HubLandscapeLayout.boardLeading)
