@@ -2,25 +2,29 @@
 //  RideSimilarity.swift
 //  Todo train
 //
-//  過去の到着を一つに選んで採点する。発券の見積と発車前の予測は、ここから乗車を受け取る。
-//  題名の文字 2-gram、タグ、乗り継ぎを手がかりにし、時間帯と平日／休日は小さい掛け目。
-//  乗り継ぎで別の切符とつながる乗車は、点数に底を足して常に上に置く。
+//  過去の到着を採点する。発券の見積と発車前の予測は、ここから乗車を受け取る。
+//  同じ切符・乗り継ぎ・題名の文字 2-gram・タグを手がかりにし、時刻の近さは連続の掛け目。
+//  同じ切符の乗車が最も重く、別切符との乗り継ぎがそれに続く。
 //
 
 import Foundation
 import TodoTrainSync
 
-enum RideSimilarity {
+nonisolated enum RideSimilarity {
     /// 題名の重み。タグと足して 1。
     static let titleWeight = 0.65
     /// タグの Jaccard。両方空なら 0（タグが無いこと自体は一致にしない）。
     static let tagWeight = 0.35
-    /// 同じ時間帯の掛け目。
-    static let hourBandFactor = 1.08
-    /// 平日同士、または休日同士（土日と日本の祝日）の掛け目。
-    static let dayKindFactor = 1.04
-    /// 別切符との乗り継ぎ。内容の満点に掛け目を掛けた値より大きい。
-    static let lineageBase = 2.0
+    /// 同じ切符の重み。別題名や空題名でも乗り継ぎや他切符の一致より上に置く。
+    static let sameTicketWeight = 3.0
+    /// 別切符との乗り継ぎの重み。
+    static let lineageWeight = 2.0
+    /// 時刻近接の最大上乗せ。
+    static let hourAffinityGain = 0.08
+    /// 時刻近接のガウス幅（時間）。
+    static let hourSigmaHours = 3.0
+    /// 重みの半減期（日）。
+    static let recencyHalfLifeDays = 14.0
     /// 書き出しに残す、先行する乗車の上限。
     static let candidateLimit = 20
     /// 直前の切符との発券間隔がこれを超えたら新しい組。組の id は一番早い切符。
@@ -48,8 +52,8 @@ enum RideSimilarity {
         var titleNGram: Double
         var tag: Double
         var lineage: Double
-        var hourBand: Double
-        var dayKind: Double
+        var sameTicket: Double
+        var hourAffinity: Double
     }
 
     struct ScoredRide: Equatable, Sendable {
@@ -58,13 +62,13 @@ enum RideSimilarity {
         var score: Double
 
         var hasContentMatch: Bool {
-            cues.lineage > 0 || cues.titleNGram > 0 || cues.tag > 0
+            cues.sameTicket > 0 || cues.lineage > 0 || cues.titleNGram > 0 || cues.tag > 0
         }
     }
 
     struct Selection: Equatable {
         var eligible: [EstimateHeuristic.ArrivedRide]
-        var chosen: [ScoredRide]
+        var scored: [ScoredRide]
     }
 
     struct IssuedTicket: Equatable, Sendable {
@@ -95,17 +99,16 @@ enum RideSimilarity {
         var secondsSincePreviousArrival: TimeInterval?
     }
 
-    /// 系譜か、題名かタグの重なりがある乗車が 3 件以上ならそれだけ。足りなければ条件を満たす到着を全部。
-    static func ridesForEstimate(_ ranked: [ScoredRide]) -> [ScoredRide] {
-        let similar = ranked.filter(\.hasContentMatch)
-        if similar.count >= EstimateHeuristic.minimumSampleCount {
-            return similar
-        }
-        return ranked
+    /// 経過日数による半減期を掛けた重み。類似度 0 なら 0。
+    nonisolated static func weight(of scored: ScoredRide, at queryAt: Date) -> Double {
+        guard scored.score > 0, scored.score.isFinite else { return 0 }
+        let ageDays = max(0, queryAt.timeIntervalSince(scored.ride.startedAt) / 86_400)
+        let decayed = scored.score * pow(0.5, ageDays / recencyHalfLifeDays)
+        return decayed.isFinite && decayed > 0 ? decayed : 0
     }
 
     /// 点数の高い順。同点は発車が新しい順、その次に乗車 id。
-    static func rank(
+    nonisolated static func rank(
         query: Query,
         rides: [Ride],
         calendar: Calendar = .current
@@ -218,7 +221,7 @@ enum RideSimilarity {
             )
         }
         let ranked = rank(query: query, rides: features, calendar: calendar)
-        return Selection(eligible: eligible, chosen: ridesForEstimate(ranked))
+        return Selection(eligible: eligible, scored: ranked)
     }
 
     /// つながる切符の組。識別子は組の中で UUID 文字列が最小の切符。孤立した切符は自分の id。
@@ -463,8 +466,7 @@ enum RideSimilarity {
         var unigrams: GramList
         var bigrams: GramList
         var length: Int
-        var band: WorkHourBand
-        var offDay: Bool
+        var fractionalHour: Double
     }
 
     private struct PreparedRide {
@@ -472,26 +474,22 @@ enum RideSimilarity {
         var unigrams: GramList
         var bigrams: GramList
         var length: Int
-        var band: WorkHourBand
-        var offDay: Bool
+        var fractionalHour: Double
     }
 
-    /// 1 回の採点の中で、題名の n-gram と平日／休日を使い回す。
+    /// 1 回の採点の中で、題名の n-gram を使い回す。
     private struct ScoringContext {
         var calendar: Calendar
         var usesGregorianClock: Bool
-        var offDays: [Int64: Bool]
         var titles: [String: CachedTitle]
 
         init(calendar: Calendar) {
             self.calendar = calendar
             usesGregorianClock = calendar.identifier == .gregorian
-            offDays = [:]
             titles = [:]
         }
 
         mutating func prepareQuery(_ query: Query) -> PreparedQuery {
-            let placement = placement(of: query.at)
             let text = features(for: query.title, queryLength: 0, asQuery: true)
             return PreparedQuery(
                 title: query.title,
@@ -501,28 +499,24 @@ enum RideSimilarity {
                 unigrams: text.unigrams,
                 bigrams: text.bigrams,
                 length: text.length,
-                band: placement.band,
-                offDay: placement.offDay
+                fractionalHour: fractionalHour(of: query.at)
             )
         }
 
         /// 問い合わせの長さに必要な n-gram だけ作る。1 文字の乗車は unigram。
         mutating func prepareRide(_ ride: Ride, queryLength: Int) -> PreparedRide {
-            let placement = placement(of: ride.startedAt)
             let text = features(for: ride.title, queryLength: queryLength, asQuery: false)
             return PreparedRide(
                 ride: ride,
                 unigrams: text.unigrams,
                 bigrams: text.bigrams,
                 length: text.length,
-                band: placement.band,
-                offDay: placement.offDay
+                fractionalHour: fractionalHour(of: ride.startedAt)
             )
         }
 
         /// 先行候補は問い合わせの長さが混ざるので、空でない題名は両方作る。
         mutating func preparePoolRide(_ ride: Ride) -> PreparedRide {
-            let placement = placement(of: ride.startedAt)
             var cached = cachedTitle(ride.title)
             if cached.length > 0, !cached.didUnigrams || !cached.didBigrams {
                 cached.ensureUnigrams()
@@ -534,8 +528,7 @@ enum RideSimilarity {
                 unigrams: cached.unigrams,
                 bigrams: cached.bigrams,
                 length: cached.length,
-                band: placement.band,
-                offDay: placement.offDay
+                fractionalHour: fractionalHour(of: ride.startedAt)
             )
         }
 
@@ -589,38 +582,22 @@ enum RideSimilarity {
             return created
         }
 
-        private mutating func placement(of date: Date) -> (band: WorkHourBand, offDay: Bool) {
-            let day: Int64
-            let hour: Int
+        private func fractionalHour(of date: Date) -> Double {
             if usesGregorianClock {
-                let parts = Self.gregorianDayAndHour(date, timeZone: calendar.timeZone)
-                day = parts.day
-                hour = parts.hour
-            } else {
-                let parts = calendar.dateComponents([.year, .month, .day, .hour], from: date)
-                day = Int64((parts.year ?? 0) * 10_000 + (parts.month ?? 0) * 100 + (parts.day ?? 0))
-                hour = parts.hour ?? 0
+                let offset = Double(calendar.timeZone.secondsFromGMT(for: date))
+                let local = date.timeIntervalSince1970 + offset
+                let daySeconds = 86_400.0
+                let mod = local.truncatingRemainder(dividingBy: daySeconds)
+                let secondsInDay = mod < 0 ? mod + daySeconds : mod
+                let clamped = secondsInDay >= daySeconds ? 0 : secondsInDay
+                return clamped / 3_600.0
             }
-            let band = WorkHourBand.of(hour: hour)
-            if let offDay = offDays[day] {
-                return (band, offDay)
-            }
-            let offDay = !ReminderDay.allows(date, calendar: calendar)
-            offDays[day] = offDay
-            return (band, offDay)
-        }
-
-        private static func gregorianDayAndHour(_ date: Date, timeZone: TimeZone) -> (day: Int64, hour: Int) {
-            let offset = Int64(timeZone.secondsFromGMT(for: date))
-            let local = Int64(date.timeIntervalSince1970.rounded(.down)) + offset
-            let daySeconds: Int64 = 86_400
-            var day = local / daySeconds
-            var seconds = local % daySeconds
-            if seconds < 0 {
-                seconds += daySeconds
-                day -= 1
-            }
-            return (day, Int(seconds / 3600))
+            let parts = calendar.dateComponents([.hour, .minute, .second, .nanosecond], from: date)
+            let hour = Double(parts.hour ?? 0)
+            let minute = Double(parts.minute ?? 0) / 60.0
+            let second = Double(parts.second ?? 0) / 3_600.0
+            let nanosecond = Double(parts.nanosecond ?? 0) / 3_600_000_000_000.0
+            return hour + minute + second + nanosecond
         }
     }
 
@@ -663,23 +640,37 @@ enum RideSimilarity {
     private static func score(_ query: PreparedQuery, ride: PreparedRide) -> ScoredRide {
         let title = titleScore(query, ride)
         let tag = tagScore(query.tagIDs, ride.ride.tagIDs)
-        let lineage = lineageScore(query, ride.ride)
-        let hourBand: Double = query.band == ride.band ? 1 : 0
-        let dayKind: Double = query.offDay == ride.offDay ? 1 : 0
+        let sameTicket = sameTicketScore(query, ride.ride)
+        let lineage = sameTicket > 0 ? 0 : lineageScore(query, ride.ride)
+        let deltaHour = circularHourDistance(query.fractionalHour, ride.fractionalHour)
+        let hourRatio = deltaHour / hourSigmaHours
+        let hourAffinity = exp(-0.5 * hourRatio * hourRatio)
         let content = titleWeight * title + tagWeight * tag
-        let multiplier = (hourBand > 0 ? hourBandFactor : 1) * (dayKind > 0 ? dayKindFactor : 1)
-        let score = (lineage > 0 ? lineageBase : 0) + content * multiplier
+        let base = sameTicketWeight * sameTicket + lineageWeight * lineage + content
+        let score = base * (1 + hourAffinityGain * hourAffinity)
         return ScoredRide(
             ride: ride.ride,
             cues: CueScores(
                 titleNGram: title,
                 tag: tag,
                 lineage: lineage,
-                hourBand: hourBand,
-                dayKind: dayKind
+                sameTicket: sameTicket,
+                hourAffinity: hourAffinity
             ),
             score: score
         )
+    }
+
+    private static func circularHourDistance(_ lhs: Double, _ rhs: Double) -> Double {
+        let diff = abs(lhs - rhs)
+        return min(diff, 24 - diff)
+    }
+
+    private static func sameTicketScore(_ query: PreparedQuery, _ ride: Ride) -> Double {
+        guard let queryTicket = query.ticketID, let rideTicket = ride.ticketID, queryTicket == rideTicket else {
+            return 0
+        }
+        return 1
     }
 
     private static func titleScore(_ query: PreparedQuery, _ ride: PreparedRide) -> Double {

@@ -18,7 +18,9 @@ struct HubView: View {
     @Query(sort: \Ticket.sortOrder) private var allTickets: [Ticket]
 
     @State private var showQuickAdd = false
-    @State private var showServiceBootCover = false
+    @State private var showOpeningPanel = false
+    /// 運行中に開いた盤。MASTER で運行を始め直さない。
+    @State private var openingPanelReviewsService = false
     @State private var showServiceShutdownCover = false
     @State private var hubDestination: HubDestination?
     @State private var detailTicket: Ticket?
@@ -31,9 +33,24 @@ struct HubView: View {
     @State private var focusedTicketID: UUID?
     @State private var ticketSlotFrames: [UUID: CGRect] = [:]
     @State private var slotFrameCache = HubSlotFrameCache()
+    @State private var boardFrameCache = HubRectCache()
     @State private var departingTicketID: UUID?
+    /// 掲示板の発車を押したあと。切符が飛び終えたら乗車を始める。
+    @State private var hubDeparture: HubDeparture?
+    @State private var hubDepartureTask: Task<Void, Never>?
     @State private var isPuttingBack = false
+    @State private var isReserving = false
+    @State private var isReservationLayerMounted = false
+    @State private var reservationExitTask: Task<Void, Never>?
+    @State private var reservationEnterTask: Task<Void, Never>?
+    @State private var reservationBoardFrame: CGRect = .null
+    @State private var reservationDeckWidth: CGFloat = 0
+    @State private var topBarTopInWindow: CGFloat = 54
+    @State private var reservationOccupancyMarks: [TimetableOccupancyMark] = []
+    /// 予約中も「運行」段の高さを保つ。0 のままならまだ測っていない。
+    @State private var serviceHeaderHeight: CGFloat = 0
     @State private var lastWarmedBand: WorkHourBand?
+    @State private var forecastWarm: Task<Void, Never>?
 
     @Environment(TicketMotionBridge.self) private var ticketMotion
     @Environment(ArrivalForecastStore.self) private var forecastStore
@@ -52,14 +69,25 @@ struct HubView: View {
         allTickets.filter(\.isOpen)
     }
 
-    /// Open tickets that are not currently paused (paused live in their own section).
-    private var backlogTickets: [Ticket] {
-        openTickets.filter { !isPaused($0) }
+    private var activeReservedTicketIDs: Set<UUID> {
+        _ = allTickets
+        _ = sessionManager.companionSyncTick
+        return Set(sessionManager.activeNextRideReservations().map(\.id))
     }
 
     /// Keep the boarding ticket in the deck until Focus zoom has a source view.
+    /// 予約済み・停車中・乗車中の切符は積み重ねに出さない。
     private var stackTickets: [Ticket] {
-        var list = backlogTickets
+        let pausedIDs = Set(sessionManager.pausedSessions.compactMap { $0.ticket?.id })
+        let ridingID = sessionManager.activeSession?.isOpen == true
+            ? sessionManager.activeSession?.ticket?.id
+            : nil
+        var list = ReservationFlowLayout.stackTickets(
+            openTickets: openTickets,
+            pausedTicketIDs: pausedIDs,
+            reservedTicketIDs: activeReservedTicketIDs,
+            ridingTicketID: ridingID
+        )
         if let departingTicketID,
            let ticket = allTickets.first(where: { $0.id == departingTicketID }),
            !list.contains(where: { $0.id == departingTicketID }) {
@@ -73,10 +101,33 @@ struct HubView: View {
     }
 
     private func warmForecasts() {
-        guard !isFocusCoverPresented else { return }
+        forecastWarm?.cancel()
+        guard !isFocusCoverPresented, !showOpeningPanel else { return }
         lastWarmedBand = currentBand
-        let sessions = (try? modelContext.fetch(FetchDescriptor<WorkSession>())) ?? []
-        forecastStore.warm(tickets: stackTickets, sessions: sessions)
+        let order = stackTickets.map(\.id)
+        let context = modelContext
+        let store = forecastStore
+        forecastWarm = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            await ForecastReserveStore.refresh(
+                in: context,
+                rowOrder: order,
+                cut: 0,
+                refine: { forecastContext, ticketID in
+                    guard !Task.isCancelled, !showOpeningPanel, !isFocusCoverPresented else {
+                        return .skipped
+                    }
+                    let minutes = await store.refinePrepared(
+                        ticketID: ticketID,
+                        context: forecastContext,
+                        priority: .warm
+                    )
+                    guard !Task.isCancelled, !showOpeningPanel else { return .skipped }
+                    return .finished(minutes)
+                },
+                onPlace: { _, _ in }
+            )
+        }
     }
 
     private var zoomNamespace: Namespace.ID {
@@ -102,24 +153,47 @@ struct HubView: View {
     /// Ticket lift does not hide chrome (toolbar(.hidden) mid-flight caused layout がくつき).
     /// Focus cover is the mode cut — no extra black wait on Hub.
 
+    private var departureReservations: [Ticket] {
+        _ = allTickets
+        _ = sessionManager.companionSyncTick
+        return Array(sessionManager.activeNextRideReservations().prefix(SessionManager.nextRideQueueCapacity))
+    }
+
     var body: some View {
-        GeometryReader { geo in
-            let split = TrainLayout.shouldSplitHub(
-                availableWidth: geo.size.width,
-                compactHeight: isCompactHeight
-            )
-            let pane = TrainLayout.hubServicePaneWidth(for: geo.size.width)
-            Group {
-                if split {
-                    landscapeSplitHub(servicePaneWidth: pane)
-                } else {
-                    portraitHub
+        let reservations = departureReservations
+        // 予約層を GeometryReader の overlay に直接置くと、層の ignoresSafeArea が
+        // 親の安全領域まで広げ、運行段がナビの下へ潜って掲示板の枠が上へ飛ぶ。
+        // 層は同じ寸法の ZStack の兄弟にして、ハブ本体の安全領域は動かさない。
+        ZStack {
+            GeometryReader { geo in
+                let split = TrainLayout.shouldSplitHub(
+                    availableWidth: geo.size.width,
+                    compactHeight: isCompactHeight
+                )
+                let pane = TrainLayout.hubServicePaneWidth(for: geo.size.width)
+                Group {
+                    if split {
+                        landscapeSplitHub(servicePaneWidth: pane, reservations: reservations)
+                    } else {
+                        portraitHub(reservations: reservations)
+                    }
                 }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            .coordinateSpace(.named(HubTicketCanvas.spaceName))
+            .background {
+                ReservationChromeBridge(isReserving: isReserving) { topY in
+                    topBarTopInWindow = topY
+                }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            }
+
+            departureFly
+
+            reservationLayer(reservations: reservations)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .coordinateSpace(.named(HubTicketCanvas.spaceName))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -137,6 +211,9 @@ struct HubView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .accessibilityLabel("その他")
+                .opacity(isReserving ? 0 : 1)
+                .disabled(isReserving)
+                .animation(ReservationMotion.chrome, value: isReserving)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -145,6 +222,9 @@ struct HubView: View {
                     Image(systemName: "plus")
                 }
                 .accessibilityLabel("切符を追加")
+                .opacity(isReserving ? 0 : 1)
+                .disabled(isReserving)
+                .animation(ReservationMotion.chrome, value: isReserving)
             }
         }
         .navigationTitle("Todo train")
@@ -201,9 +281,15 @@ struct HubView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $showServiceBootCover) {
-            ServiceBootCover()
-                .environment(sessionManager)
+        .fullScreenCover(isPresented: $showOpeningPanel) {
+            OpeningPanelCover(
+                serviceAlreadyRunning: openingPanelReviewsService,
+                onServiceDayNeedsEnd: {
+                    showOpeningPanel = false
+                    showServiceShutdownCover = true
+                }
+            )
+            .environment(sessionManager)
         }
         .fullScreenCover(isPresented: $showServiceShutdownCover) {
             ServiceShutdownCover { message in
@@ -238,14 +324,27 @@ struct HubView: View {
         .onChange(of: sessionManager.phase) { _, _ in
             presentServiceEndIfNeeded()
         }
+        .onChange(of: showOpeningPanel) { _, shown in
+            if shown {
+                forecastWarm?.cancel()
+                dismissReservationModeImmediately()
+            }
+        }
+        .onChange(of: showServiceShutdownCover) { _, shown in
+            if shown {
+                dismissReservationModeImmediately()
+            }
+        }
         .onChange(of: isFocusCoverPresented) { _, presented in
             if presented {
+                dismissReservationModeImmediately()
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     departingTicketID = nil
                     focusedTicketID = nil
                     isPuttingBack = false
+                    hubDeparture = nil
                 }
             } else if lastWarmedBand != currentBand {
                 warmForecasts()
@@ -253,8 +352,53 @@ struct HubView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             focusUndoBannerInset
+                .opacity(isReserving ? 0 : 1)
+                .allowsHitTesting(!isReserving)
+                .animation(ReservationMotion.chrome, value: isReserving)
         }
         .animation(TrainTheme.Motion.soft, value: sessionManager.focusUndoOffer?.eventID)
+    }
+
+    @ViewBuilder
+    private func reservationLayer(reservations: [Ticket]) -> some View {
+        if isReservationLayerMounted {
+            ReservationModeLayer(
+                isReserving: isReserving,
+                stackTickets: stackTickets,
+                reservations: reservations,
+                boardFrameInCanvas: reservationBoardFrame,
+                ticketSlotFramesInCanvas: ticketSlotFrames,
+                deckContainerWidth: reservationDeckWidth,
+                topBarTopInWindow: topBarTopInWindow,
+                occupancyMarks: reservationOccupancyMarks,
+                canDepart: canBoardGenerally,
+                onToggleReserve: {
+                    toggleReservationMode()
+                },
+                onReserveTicket: { ticket, position in
+                    reserveTicketFromHub(ticket, at: position)
+                },
+                onRemoveReservation: { ticket in
+                    clearReservation(ticket)
+                    return stackTickets
+                }
+            )
+        }
+    }
+
+    /// 掲示板の発車で飛ぶ切符。ハブ本体と同じ寸法の兄弟に置き、安全領域は動かさない。
+    @ViewBuilder
+    private var departureFly: some View {
+        if let hubDeparture,
+           let ticket = allTickets.first(where: { $0.id == hubDeparture.ticketID }),
+           !boardFrameCache.rect.isNull {
+            HubDepartTicketFly(
+                ticket: ticket,
+                departure: hubDeparture,
+                boardFrame: boardFrameCache.rect,
+                zoomNamespace: zoomNamespace
+            )
+        }
     }
 
     @ViewBuilder
@@ -277,12 +421,12 @@ struct HubView: View {
 
     // MARK: - Portrait
 
-    private var portraitHub: some View {
+    private func portraitHub(reservations: [Ticket]) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: TrainTheme.Space.lg) {
                 VStack(alignment: .leading, spacing: TrainTheme.Space.lg) {
                     arrivalGapBanner
-                    serviceBlock
+                    serviceBlock(reservations: reservations)
                     if !sessionManager.pausedSessions.isEmpty {
                         pausedBlock
                     }
@@ -295,25 +439,25 @@ struct HubView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .scrollClipDisabled()
-        .scrollDisabled(isPresentingOnDeck)
+        .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted)
         .overlay { hubPresentOverlay }
     }
 
     // MARK: - Landscape split
 
-    private func landscapeSplitHub(servicePaneWidth: CGFloat) -> some View {
+    private func landscapeSplitHub(servicePaneWidth: CGFloat, reservations: [Ticket]) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: TrainTheme.Space.md) {
                     arrivalGapBanner
-                    serviceBlock
+                    serviceBlock(reservations: reservations)
                     if !sessionManager.pausedSessions.isEmpty {
                         pausedBlock
                     }
                 }
                 .padding(.bottom, TrainTheme.Space.lg)
             }
-            .scrollDisabled(isPresentingOnDeck)
+            .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted)
             .overlay { hubChromeDim }
             .frame(width: servicePaneWidth)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -325,7 +469,7 @@ struct HubView: View {
                     .padding(.bottom, TrainTheme.Space.lg)
             }
             .scrollClipDisabled()
-            .scrollDisabled(isPresentingOnDeck)
+            .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted)
             .overlay { hubPresentOverlay }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -348,38 +492,81 @@ struct HubView: View {
                 sessionManager.dismissArrivalGap()
             }
             .padding(.horizontal, TrainTheme.Space.lg)
+            .opacity(isReserving ? 0 : 1)
+            .allowsHitTesting(!isReserving)
+            .animation(ReservationMotion.chrome, value: isReserving)
         }
     }
 
-    private var serviceBlock: some View {
+    private func serviceBlock(reservations: [Ticket]) -> some View {
         VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
-            Text("運行")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, TrainTheme.Space.lg)
-            ServiceSummaryBar(
-                onRequestStartService: {
-                    requestStartService()
+            VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
+                Text("運行")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, TrainTheme.Space.lg)
+                ServiceSummaryBar(
+                    onRequestStartService: {
+                        requestStartService()
+                    },
+                    onRequestEndService: {
+                        requestEndService()
+                    },
+                    onOpenPanel: {
+                        openPanelFromHub()
+                    }
+                )
+                .padding(.horizontal, TrainTheme.Space.md)
+            }
+            .opacity(isReserving ? 0 : 1)
+            .allowsHitTesting(!isReserving)
+            .accessibilityHidden(isReserving)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                if !isReserving, height > 1, abs(serviceHeaderHeight - height) > 0.5 {
+                    serviceHeaderHeight = height
+                }
+            }
+            .frame(
+                height: isReserving && serviceHeaderHeight > 1 ? serviceHeaderHeight : nil,
+                alignment: .top
+            )
+            .animation(ReservationMotion.toggle, value: isReserving)
+
+            HubDepartureBoard(
+                reservations: reservations,
+                departure: hubDeparture,
+                canDepart: canBoardGenerally,
+                departDisabledReason: boardDisabledReason,
+                onDepart: {
+                    departFromBoard()
                 },
-                onRequestEndService: {
-                    requestEndService()
+                onRemoveReservation: { ticket in
+                    clearReservation(ticket)
+                },
+                onReserve: {
+                    toggleReservationMode()
                 }
             )
-            .padding(.horizontal, TrainTheme.Space.md)
-            ApproachClearOfferGate(
-                world: ApproachClearWorld(
-                    inService: sessionManager.isInService,
-                    dayEndPrompt: sessionManager.needsServiceDayEndPrompt,
-                    paused: !sessionManager.pausedSessions.isEmpty
-                        || sessionManager.pausedCountTowardLimit >= 1
-                ),
-                interactionsFrozen: isPresentingOnDeck || isFocusCoverPresented,
-                taskRunning: {
-                    guard let session = sessionManager.activeSession else { return false }
-                    return session.isOpen && !session.isPaused
-                }(),
-                passengerClaimsScreen: sessionManager.passengerChrome.blocksApproachClear
-            )
+            .background {
+                GeometryReader { geo in
+                    Color.clear
+                        .preference(
+                            key: DepartureBoardFrameKey.self,
+                            value: geo.frame(in: .named(HubTicketCanvas.spaceName))
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
+            .onPreferenceChange(DepartureBoardFrameKey.self) { frame in
+                // 予約層があるあいだは枠を固定する。親のレイアウトが動いても複製の起点がずれない。
+                if !frame.isNull, !isReservationLayerMounted {
+                    boardFrameCache.rect = frame
+                }
+            }
+            .opacity(isReservationLayerMounted ? 0 : 1)
+            .allowsHitTesting(!isReservationLayerMounted)
             .padding(.horizontal, TrainTheme.Space.md)
         }
         .padding(.top, TrainTheme.Space.sm)
@@ -421,6 +608,9 @@ struct HubView: View {
                 }
             }
         }
+        .opacity(isReserving ? 0 : 1)
+        .allowsHitTesting(!isReserving)
+        .animation(ReservationMotion.chrome, value: isReserving)
     }
 
     private var ticketsBlock: some View {
@@ -429,6 +619,9 @@ struct HubView: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, TrainTheme.Space.lg)
+                .opacity(isReserving ? 0 : 1)
+                .allowsHitTesting(!isReserving)
+                .animation(ReservationMotion.chrome, value: isReserving)
 
             if openTickets.isEmpty {
                 ContentUnavailableView {
@@ -438,11 +631,17 @@ struct HubView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, isCompactHeight ? 8 : 24)
+                .opacity(isReserving ? 0 : 1)
+                .allowsHitTesting(!isReserving)
+                .animation(ReservationMotion.chrome, value: isReserving)
             } else if stackTickets.isEmpty {
                 Text("未乗車の切符はありません。停車中から再乗車するか、＋ で追加してください。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, TrainTheme.Space.lg)
+                    .opacity(isReserving ? 0 : 1)
+                    .allowsHitTesting(!isReserving)
+                    .animation(ReservationMotion.chrome, value: isReserving)
             } else {
                 TicketStackView(
                     tickets: stackTickets,
@@ -463,6 +662,8 @@ struct HubView: View {
                 .onPreferenceChange(TicketDeckFrameKey.self) { deckFrame in
                     consumeDeckFrame(deckFrame)
                 }
+                .opacity(isReservationLayerMounted ? 0 : 1)
+                .allowsHitTesting(!isReservationLayerMounted)
             }
         }
         .padding(.top, TrainTheme.Space.sm)
@@ -626,17 +827,127 @@ struct HubView: View {
     }
 
     private func consumeDeckFrame(_ deckFrame: CGRect) {
+        if !deckFrame.isNull, deckFrame.width > 1 {
+            slotFrameCache.deckFrame = deckFrame
+        }
         let reported = TrainLayout.slotFrames(
             deckFrame: deckFrame,
             orderedIDs: stackTickets.map(\.id)
         )
         slotFrameCache.frames = reported
         if TrainLayout.shouldPublishSlotFrames(
-            needsLiveFrames: focusedTicketID != nil || hubIssueEject != nil,
+            needsLiveFrames: focusedTicketID != nil || hubIssueEject != nil || isReservationLayerMounted,
             reported: reported,
             published: ticketSlotFrames
         ) {
             ticketSlotFrames = reported
+        }
+    }
+
+    private func toggleReservationMode() {
+        // 層を置いてから開く合間の押下は無視する。
+        guard reservationEnterTask == nil else { return }
+        if isReserving {
+            exitReservationMode()
+        } else {
+            enterReservationMode()
+        }
+    }
+
+    /// 1) 閉じた姿のまま層を置く（本物の掲示板と切符と同じ位置で、見た目は変わらない）。
+    /// 2) 1 フレーム描いたあとで `isReserving` を 1 回だけ反転する。反転は 1 つのばねで全要素に伝わる。
+    /// 層を置くのと反転を同じ更新に入れると、新しく出た View は変化前の姿を持たないので動かない。
+    private func enterReservationMode() {
+        reservationExitTask?.cancel()
+        reservationExitTask = nil
+        if focusedTicketID != nil {
+            focusedTicketID = nil
+            isPuttingBack = false
+        }
+        let now = Date()
+        reservationOccupancyMarks = TimetableFit.occupancyMarks(
+            fit: sessionManager.timetableFit(at: now),
+            now: now
+        )
+        let currentSlots = recomputedSlotFrames()
+        var instant = Transaction()
+        instant.animation = nil
+        withTransaction(instant) {
+            ticketSlotFrames = currentSlots
+            reservationBoardFrame = boardFrameCache.rect
+            reservationDeckWidth = slotFrameCache.deckFrame.width
+            isReservationLayerMounted = true
+        }
+        reservationEnterTask?.cancel()
+        reservationEnterTask = Task { @MainActor in
+            // 層が最初の 1 フレームを描くまで待つ（60Hz で 2 フレーム強）。
+            try? await Task.sleep(for: .milliseconds(40))
+            guard !Task.isCancelled else { return }
+            reservationEnterTask = nil
+            guard isReservationLayerMounted else { return }
+            withAnimation(ReservationMotion.toggle) {
+                isReserving = true
+            }
+        }
+    }
+
+    private func exitReservationMode() {
+        guard isReserving else { return }
+        reservationExitTask?.cancel()
+        ticketSlotFrames = recomputedSlotFrames()
+        reservationBoardFrame = boardFrameCache.rect
+        reservationDeckWidth = slotFrameCache.deckFrame.width
+        withAnimation(ReservationMotion.toggle) {
+            isReserving = false
+        }
+        reservationExitTask = Task { @MainActor in
+            // ばね（response 0.36）が収まってから層を外す。
+            try? await Task.sleep(for: .milliseconds(520))
+            guard !Task.isCancelled, !isReserving else { return }
+            var instant = Transaction()
+            instant.animation = nil
+            withTransaction(instant) {
+                isReservationLayerMounted = false
+            }
+        }
+    }
+
+    private func dismissReservationModeImmediately() {
+        guard isReserving || isReservationLayerMounted else { return }
+        reservationExitTask?.cancel()
+        reservationExitTask = nil
+        reservationEnterTask?.cancel()
+        reservationEnterTask = nil
+        var instant = Transaction()
+        instant.animation = nil
+        withTransaction(instant) {
+            isReserving = false
+            isReservationLayerMounted = false
+        }
+    }
+
+    private func recomputedSlotFrames() -> [UUID: CGRect] {
+        if !slotFrameCache.deckFrame.isNull, slotFrameCache.deckFrame.width > 1 {
+            let frames = TrainLayout.slotFrames(
+                deckFrame: slotFrameCache.deckFrame,
+                orderedIDs: stackTickets.map(\.id)
+            )
+            slotFrameCache.frames = frames
+            return frames
+        }
+        return slotFrameCache.frames
+    }
+
+    private func reserveTicketFromHub(_ ticket: Ticket, at position: Int) -> ReservationFlowModel.ReserveAttemptResult {
+        do {
+            try sessionManager.reserveNextRide(ticket: ticket, via: .hub, at: position)
+            return .reserved
+        } catch let error as SessionError where error == .nextRideQueueFull {
+            return .full
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            showError = true
+            return .failed
         }
     }
 
@@ -654,6 +965,50 @@ struct HubView: View {
     private func requestBoard(_ ticket: Ticket) {
         guard canBoardGenerally else { return }
         proceedBoard(ticket)
+    }
+
+    /// 掲示板の発車。先発の切符が出てきて右へ飛ぶ。
+    /// 飛び始めた時点で乗車を始める（スワイプの proceedBoard と同じ）。
+    private func departFromBoard() {
+        guard hubDeparture == nil,
+              canBoardGenerally,
+              !isReservationLayerMounted,
+              let ticket = sessionManager.reservedNextTicket()
+        else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let ticketID = ticket.id
+        hubDeparture = HubDeparture(ticketID: ticketID, startedAt: Date())
+        hubDepartureTask?.cancel()
+        hubDepartureTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(HubDepartTimeline.fly))
+            guard !Task.isCancelled, hubDeparture?.ticketID == ticketID else { return }
+            // 現れてから飛ぶまでのあいだに予約が変わったら、乗車は始めない。
+            guard let head = sessionManager.reservedNextTicket(), head.id == ticketID else {
+                hubDeparture = nil
+                return
+            }
+            // スワイプの proceedBoard と同じく、飛ぶ切符をズームの起点にして乗車を始める。
+            ticketMotion.zoomSourceID = head.id
+            do {
+                try sessionManager.board(ticket: head)
+            } catch let error as SessionError where error == .pauseLimitReached {
+                ticketMotion.zoomSourceID = nil
+                hubDeparture = nil
+                pendingBoardTicket = head
+                showPauseLimitSheet = true
+                return
+            } catch {
+                ticketMotion.zoomSourceID = nil
+                hubDeparture = nil
+                errorMessage = error.localizedDescription
+                showError = true
+                return
+            }
+            // 乗車の画面が開けば消える。開かないときの後始末。
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, hubDeparture?.ticketID == ticketID else { return }
+            hubDeparture = nil
+        }
     }
 
     private func proceedBoard(_ ticket: Ticket) {
@@ -686,21 +1041,36 @@ struct HubView: View {
     }
 
     private func requestStartService() {
-        do {
-            try sessionManager.startService()
-            showServiceBootCover = true
-        } catch {
-            if sessionManager.needsServiceDayEndPrompt {
-                showServiceShutdownCover = true
-            } else {
-                errorMessage = error.localizedDescription
-                showError = true
-            }
+        sessionManager.syncServiceDayForBoarding(at: sessionManager.clock.now)
+        switch OpeningPanelHubFlow.startIntent(
+            needsServiceDayEndPrompt: sessionManager.needsServiceDayEndPrompt
+        ) {
+        case .showPanel:
+            openingPanelReviewsService = false
+            showOpeningPanel = true
+        case .promptEndPreviousDay:
+            showServiceShutdownCover = true
         }
+    }
+
+    private func openPanelFromHub() {
+        openingPanelReviewsService = OpeningPanelHubFlow.panelEntry(
+            isInService: sessionManager.isInService
+        ).serviceAlreadyRunning
+        showOpeningPanel = true
     }
 
     private func requestEndService() {
         showServiceShutdownCover = true
+    }
+
+    private func clearReservation(_ ticket: Ticket) {
+        do {
+            try sessionManager.clearNextRideReservation(ticket: ticket)
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            showError = true
+        }
     }
 
     @ViewBuilder
@@ -719,9 +1089,9 @@ struct HubView: View {
                         .foregroundStyle(TrainTheme.signalAmber)
                         .monospacedDigit()
                     if scenePhase == .active, let pausedAt = session.pausedAt {
-                        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                        TimelineView(.periodic(from: WholeSecond.scheduleStart(), by: 1)) { timeline in
                             if let label = PauseInputCopy.gauge(
-                                elapsed: timeline.date.timeIntervalSince(pausedAt)
+                                elapsed: timeline.date.timeIntervalSince(WholeSecond.floor(pausedAt))
                             ) {
                                 Text(label)
                                     .font(TrainTheme.TypeScale.meta())
@@ -748,10 +1118,6 @@ struct HubView: View {
         .padding(TrainTheme.Space.md)
         .background(TrainTheme.surface, in: RoundedRectangle(cornerRadius: TrainTheme.Radius.control, style: .continuous))
         .accessibilityElement(children: .contain)
-    }
-
-    private func isPaused(_ ticket: Ticket) -> Bool {
-        sessionManager.pausedSessions.contains { $0.ticket?.id == ticket.id }
     }
 
     private func board(_ ticket: Ticket) {
@@ -792,7 +1158,7 @@ struct HubView: View {
     }
 
     private func formatRemaining(_ session: WorkSession) -> String {
-        let remaining = Int(session.remainingSeconds(at: .now).rounded())
+        let remaining = WholeSecond.countdownSeconds(session.remainingSeconds(at: .now))
         let prefix = remaining < 0 ? "超過 " : ""
         return prefix + ClockTime.mmss(remaining)
     }

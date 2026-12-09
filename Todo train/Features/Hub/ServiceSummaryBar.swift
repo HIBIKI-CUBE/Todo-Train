@@ -11,6 +11,7 @@ struct ServiceSummaryBar: View {
 
     let onRequestStartService: () -> Void
     let onRequestEndService: () -> Void
+    let onOpenPanel: () -> Void
 
     private var canEndOpenService: Bool {
         sessionManager.isInService || sessionManager.needsServiceDayEndPrompt
@@ -50,6 +51,11 @@ struct ServiceSummaryBar: View {
                 .tint(TrainTheme.rail)
                 .frame(maxWidth: .infinity)
             }
+
+            Button("運行の盤", action: onOpenPanel)
+                .buttonStyle(.bordered)
+                .frame(maxWidth: .infinity)
+                .accessibilityHint("運行開始の盤を開きます")
         }
         .padding(.vertical, usesTightVerticalLayout ? 2 : 4)
     }
@@ -57,15 +63,6 @@ struct ServiceSummaryBar: View {
     private var statusPauseRow: some View {
         HStack(alignment: .center, spacing: TrainTheme.Space.md) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: TrainTheme.Space.sm) {
-                    Circle()
-                        .fill(statusDot)
-                        .frame(width: 8, height: 8)
-                    Text(statusTitle)
-                        .font(TrainTheme.TypeScale.status())
-                        .lineLimit(1)
-                }
-
                 if let key = sessionManager.activeServiceDay?.calendarDayKey,
                    sessionManager.activeServiceDay?.isOpen == true {
                     Text(Self.displayDay(from: key))
@@ -113,18 +110,6 @@ struct ServiceSummaryBar: View {
                     )
             }
         }
-    }
-
-    private var statusTitle: String {
-        if sessionManager.needsServiceDayEndPrompt {
-            return "前日の運行が未終了"
-        }
-        return sessionManager.isInService ? "運行中" : "運休"
-    }
-
-    private var statusDot: Color {
-        if sessionManager.needsServiceDayEndPrompt { return TrainTheme.signalAmber }
-        return sessionManager.isInService ? TrainTheme.signalGreen : TrainTheme.muted
     }
 
     private static func displayDay(from dayKey: String) -> String {

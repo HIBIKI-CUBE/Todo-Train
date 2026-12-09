@@ -18,6 +18,8 @@ struct HistoryView: View {
     private var timetableBlocks: [TimetableBlock]
     @Query(sort: \PassengerRide.endedAt, order: .reverse)
     private var passengerRides: [PassengerRide]
+    @Query(sort: \ServiceDay.startedAt, order: .reverse)
+    private var serviceDays: [ServiceDay]
 
     @State private var searchText = ""
     @State private var errorMessage = ""
@@ -28,9 +30,11 @@ struct HistoryView: View {
     @State private var didFocusInitialDay = false
     @State private var isSearchPresented = false
     @State private var daysVisible: CGFloat = 1
-    @State private var showBundleViewer = false
-    @State private var bundleStripFocusIndex = 0
-    @State private var bundleTouching = false
+    /// 扇の指。この画面の body では `touching` を読まない。
+    @State private var fanTouchLock = HistoryFanTouchLock()
+    /// 日の束。券面や運行日が変わったときだけ作り直す。
+    @State private var stampBundleCache = HistoryStampBundleCache()
+    @State private var dayHeaderHeight: CGFloat = 0
     @FocusState private var searchFieldFocused: Bool
 
     init(focusDay: Date? = nil) {
@@ -130,24 +134,44 @@ struct HistoryView: View {
         HistoryRideDensity(daysVisible: daysVisible)
     }
 
+    private var stampBundleRefreshToken: Int {
+        var hasher = Hasher()
+        hasher.combine(selectedDayKey)
+        for session in endedSessions {
+            hasher.combine(session.id)
+            hasher.combine(session.startedAt)
+            hasher.combine(session.endedAt)
+            hasher.combine(session.outcomeRaw)
+            hasher.combine(session.arrivalStampedAt)
+            hasher.combine(session.estimatedSecondsAtStart)
+            hasher.combine(session.accumulatedActiveSeconds)
+            hasher.combine(session.reestimateEventsJSON)
+            hasher.combine(session.ticket?.title)
+        }
+        for day in serviceDays {
+            hasher.combine(day.id)
+            hasher.combine(day.startedAt)
+            hasher.combine(day.endedAt)
+            hasher.combine(day.calendarDayKey)
+        }
+        return hasher.finalize()
+    }
+
     private var dayStampBundle: TicketStampBundleAssembly.DayBundle? {
-        sessionManager.ticketStampBundle(forCalendarDayKey: selectedDayKey)
-    }
-
-    private var bundleViewerInitialDayKey: String {
-        #if DEBUG
-        sessionManager.uiPreviewBundleViewerDayKey ?? selectedDayKey
-        #else
-        selectedDayKey
-        #endif
-    }
-
-    private var bundleViewerInitialFlatIndex: Int? {
-        #if DEBUG
-        sessionManager.uiPreviewBundleViewerFlatIndex
-        #else
-        nil
-        #endif
+        let token = stampBundleRefreshToken
+        if stampBundleCache.token == token {
+            return stampBundleCache.bundle
+        }
+        let bundle = TicketStampBundleAssembly.bundle(
+            forCalendarDayKey: selectedDayKey,
+            in: TicketStampBundleAssembly.buildDayBundles(
+                sessions: endedSessions.map(TicketStampBundleAssembly.sessionInput),
+                serviceDays: serviceDays.map(TicketStampBundleAssembly.serviceDayInput)
+            )
+        )
+        stampBundleCache.token = token
+        stampBundleCache.bundle = bundle
+        return bundle
     }
 
     private var visibleDayKeys: Set<String> {
@@ -189,6 +213,7 @@ struct HistoryView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .coordinateSpace(name: Self.historyRootCoordinateSpace)
         .background(TrainTheme.platform)
         .navigationTitle("履歴")
         .navigationBarTitleDisplayMode(.inline)
@@ -237,26 +262,8 @@ struct HistoryView: View {
         .errorAlert(isPresented: $showError, message: errorMessage)
         .onAppear {
             focusInitialDayIfNeeded()
-            #if DEBUG
-            if sessionManager.uiPreviewShowsBundleViewer {
-                showBundleViewer = true
-            }
-            #endif
         }
         .sensoryFeedback(.selection, trigger: selectedDayKey)
-        .fullScreenCover(isPresented: $showBundleViewer) {
-            TicketStampBundleViewer(
-                bundles: sessionManager.ticketStampBundles(),
-                initialDayKey: bundleViewerInitialDayKey,
-                initialFlatIndex: bundleViewerInitialFlatIndex,
-                pinnedFocusUnit: previewPinnedFocusUnit,
-                pinnedSpread: previewPinnedSpread,
-                onSelectStamp: { stamp in
-                    showBundleViewer = false
-                    selectedRideID = stamp.sessionID
-                }
-            )
-        }
         .overlay {
             historyBundleOverlay
         }
@@ -265,25 +272,15 @@ struct HistoryView: View {
     @ViewBuilder
     private var historyBundleOverlay: some View {
         if !isSearching, rideDensity == .day, let bundle = dayStampBundle, !bundle.stamps.isEmpty {
-            TicketStampBundleDeckView(
-                stamps: bundle.stamps,
-                focusIndex: $bundleStripFocusIndex,
-                style: .historyStrip,
-                onOpenViewer: { showBundleViewer = true },
-                bundleTouching: $bundleTouching,
+            HistoryDayStampFan(
+                bundle: bundle,
+                touchLock: fanTouchLock,
                 pinnedSpread: previewPinnedSpread,
                 pinnedFocusUnit: previewPinnedFocusUnit,
+                pinnedFingerS: previewPinnedFingerS,
                 playsSpreadDemo: previewPlaysSpreadDemo,
-                bottomObstacle: 0
+                topObstacle: dayHeaderHeight
             )
-            .id(bundle.calendarDayKey)
-            .ignoresSafeArea()
-            .onAppear {
-                guard previewPinnedFocusUnit == nil else { return }
-                bundleStripFocusIndex = max(0, bundle.stamps.count - 1)
-            }
-            .accessibilityLabel("この日の切符の束")
-            .accessibilityHint("開いて切符をめくれます")
         }
     }
 
@@ -382,9 +379,17 @@ struct HistoryView: View {
                     onDelete: deleteSession,
                     stripsByDay: timetableStripsByDay,
                     bottomContentInset: bundleReserve,
-                    bundleTouching: bundleTouching
+                    fanTouchLock: fanTouchLock
                 )
                 .safeAreaPadding(.bottom)
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.frame(in: .named(Self.historyRootCoordinateSpace)).minY
+                    + (rideDensity.showsColumnHeader ? rideDensity.columnHeaderHeight : 0)
+            } action: { minY in
+                let clamped = max(0, minY)
+                guard abs(clamped - dayHeaderHeight) > 0.5 else { return }
+                dayHeaderHeight = clamped
             }
             .padding(.horizontal, rideDensity == .day ? TrainTheme.Space.md : TrainTheme.Space.xs)
         }
@@ -586,6 +591,17 @@ struct HistoryView: View {
         return nil
     }
 
+    private var previewPinnedFingerS: CGFloat? {
+        #if DEBUG
+        if let value = sessionManager.uiPreviewBundleFingerS {
+            return CGFloat(value)
+        }
+        #endif
+        return nil
+    }
+
+    private static let historyRootCoordinateSpace = "historyRoot"
+
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
@@ -595,6 +611,51 @@ struct HistoryView: View {
 
 private struct RideSheetItem: Identifiable {
     var id: UUID
+}
+
+/// 選択日の束。トークンが同じあいだは作り直さない。
+private final class HistoryStampBundleCache {
+    var token: Int?
+    var bundle: TicketStampBundleAssembly.DayBundle?
+}
+
+/// めくり位置はこの中だけ。親の履歴はタッチで作り直さない。
+private struct HistoryDayStampFan: View {
+    var bundle: TicketStampBundleAssembly.DayBundle
+    var touchLock: HistoryFanTouchLock
+    var pinnedSpread: CGFloat?
+    var pinnedFocusUnit: CGFloat?
+    var pinnedFingerS: CGFloat?
+    var playsSpreadDemo: Bool
+    var topObstacle: CGFloat
+
+    @State private var focusIndex = 0
+
+    var body: some View {
+        TicketStampBundleDeckView(
+            stamps: bundle.stamps,
+            focusIndex: $focusIndex,
+            style: .historyStrip,
+            bundleTouching: Binding(
+                get: { touchLock.touching },
+                set: { touchLock.touching = $0 }
+            ),
+            pinnedSpread: pinnedSpread,
+            pinnedFocusUnit: pinnedFocusUnit,
+            pinnedFingerS: pinnedFingerS,
+            playsSpreadDemo: playsSpreadDemo,
+            topObstacle: topObstacle,
+            bottomObstacle: 0
+        )
+        .id(bundle.calendarDayKey)
+        .ignoresSafeArea()
+        .onAppear {
+            guard pinnedFocusUnit == nil else { return }
+            focusIndex = max(0, bundle.stamps.count - 1)
+        }
+        .accessibilityLabel("この日の切符の束")
+        .accessibilityHint("開いて切符をめくれます")
+    }
 }
 
 #Preview("直近日") {

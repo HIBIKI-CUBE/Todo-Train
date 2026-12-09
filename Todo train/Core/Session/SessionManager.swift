@@ -83,6 +83,8 @@ final class SessionManager {
     var lastNotifyFireAt: Int?
     /// Calendar 掲示 (eligible, not necessarily adopted). Warmed from the ダイヤ tab, and Hub if already authorized.
     var noticeOccurrences: [CalendarOccurrence] = []
+    /// 着発と通過を切り替えた回数。盤はこれを読んで運転状況・ただいま・LOAD を取り直す。
+    var openingTimetableRevision = 0
     /// Last AlarmKit / end-bell fire we scheduled, so reconcile does not hammer AlarmKit.
     var lastScheduledEndBellFireAt: Date?
     /// 乗客レーン。SessionPhase には混ぜない。
@@ -101,14 +103,13 @@ final class SessionManager {
     var uiPreviewSuppressMotion: Bool = false
     var uiPreviewShowsServiceShutdown: Bool = false
     var uiPreviewSelectHistoryTab: Bool = false
-    var uiPreviewShowsBundleViewer: Bool = false
-    var uiPreviewBundleViewerDayKey: String?
     var uiPreviewBundleFocusIndex: Int = 0
-    var uiPreviewBundleViewerFlatIndex: Int?
     /// 束の扇をこの spread（0...1）で止める。
     var uiPreviewBundleSpread: Double?
     /// 0 が最古、1 が最新。束の扇をこの位置で止める。
     var uiPreviewBundleFocus: Double?
+    /// 0…1。開いた扇の指の縦位置（0 = 上端、1 = 下端）。
+    var uiPreviewBundleFingerS: Double?
     /// 開いて、最古までなぞって、最新側へなぞって、畳む録画用。
     var uiPreviewBundleFanDemo: Bool = false
     /// 印を押したあとの券面（穴・丸印・角判）を動きなしで出す。

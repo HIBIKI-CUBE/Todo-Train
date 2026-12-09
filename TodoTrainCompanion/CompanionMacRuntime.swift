@@ -20,8 +20,14 @@ final class CompanionMacRuntime {
     let defaults: UserDefaults
     let registersLoginItem: Bool
     var listenTask: Task<Void, Never>?
-    var hintTask: Task<Void, Never>?
     var tickTask: Task<Void, Never>?
+    var relayRetryingSince: Date?
+    var relayExhausted = false
+    var radioReading = RelayRadioReading.quiet
+    var radioPrior = RelayRadioPhase.quiet
+    var radioRecoveredUntil: Int?
+    var radioAcknowledged = false
+    var radioNotifiedSession: UUID?
     var presence = RelayPresence()
     let cabinNotifier = CompanionCabinNotifier()
     var optimisticIdleConsumed = false
@@ -40,6 +46,9 @@ final class CompanionMacRuntime {
     var connection: ConnectionStatus = .disconnected
     var outgoingPause: OutgoingPauseState = .idle
     var issueBoardTrack: IssueBoardTrack = .idle
+    /// In-flight `issue` commands. A failure ack lands on `issueOnlyFailure`.
+    var pendingIssueIDs: Set<UUID> = []
+    var issueOnlyFailure: String?
     /// Hide the ride PiP while いまやる is in flight, so it appears under the dispensed ticket.
     var suppressRideOverlay = false
     var now = Int(Date().timeIntervalSince1970)
@@ -51,8 +60,12 @@ final class CompanionMacRuntime {
     /// Relay contract from hello or hint.
     var relayContract: ContractAnnouncement?
     var sentTimetablePauseAt: Int?
-    /// Extend answer in flight, in minutes. Nil for the other three answers.
-    var pendingExtendMinutes: Int?
+    /// Unix seconds when the PiP stops offering 取り消し. Nil hides it.
+    var reestimateUndoUntil: Int?
+    /// The commit named on that band. Cleared with `reestimateUndoUntil`.
+    var reestimateUndoChoice: MacPipReestimateChoice?
+    /// In-flight `reestimate`. Undo may replace this id before its ack arrives.
+    var reestimateUndoCommandID: UUID?
     var answerEstimateBefore: Int?
     var answerNudgeID: UUID?
     var staleWinner = false
@@ -143,10 +156,10 @@ final class CompanionMacRuntime {
             cabinEnabledLocal: cabinAnnouncementsEnabled,
             optimisticFiredCount: optimisticFiredCount,
             optimisticIdleConsumed: optimisticIdleConsumed,
-            sendingExtendMinutes: pendingExtendMinutes,
             nudgeWinnerLine: nudgeWinnerLine,
             transportNotice: transportNotice,
-            pausePromptLine: pausePromptLine
+            pausePromptLine: pausePromptLine,
+            radio: radioReading
         )
     }
 
@@ -155,7 +168,7 @@ final class CompanionMacRuntime {
     }
 
     var canOfferImaYaru: Bool {
-        ImaYaruOffer.isAvailable(isPaired: isPaired, serviceActive: snap?.serviceActive)
+        ImaYaruOffer.isAvailable(isPaired: isPaired)
     }
 
     func openImaYaru() {

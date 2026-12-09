@@ -75,7 +75,7 @@ struct RideSimilarityTests {
         #expect(cue(bothEmpty, empty).tag == 0)
     }
 
-    @Test func lineageOutranksAPerfectTitleAndSameTicketDoesNotCount() {
+    @Test func sameTicketOutranksLineageWhichOutranksAPerfectTitle() {
         let calendar = tokyo
         let at = date(2026, 1, 5, 9, calendar)
         let group = UUID()
@@ -83,66 +83,89 @@ struct RideSimilarityTests {
         let parent = UUID()
         let stranger = ride(title: "週報作成", ticketID: UUID(), group: UUID(), at: at)
         let linked = ride(title: "", ticketID: parent, group: group, at: at.addingTimeInterval(-60))
-        let sameTicket = ride(title: "", ticketID: child, group: group, at: at.addingTimeInterval(-120))
+        let sameEmpty = ride(title: "", ticketID: child, group: group, at: at.addingTimeInterval(-120))
+        let sameRenamed = ride(title: "全然別の題名", ticketID: child, group: group, at: at.addingTimeInterval(-180))
         let ranked = RideSimilarity.rank(
             query: makeQuery(title: "週報作成", ticketID: child, group: group, at: at),
-            rides: [stranger, linked, sameTicket],
+            rides: [stranger, linked, sameRenamed, sameEmpty],
             calendar: calendar
         )
-        #expect(ranked.map(\.ride.id) == [linked.id, stranger.id, sameTicket.id])
+        #expect(ranked.map(\.ride.id) == [sameEmpty.id, sameRenamed.id, linked.id, stranger.id])
+        #expect(cue(ranked, sameEmpty).sameTicket == 1)
+        #expect(cue(ranked, sameEmpty).lineage == 0)
+        #expect(cue(ranked, sameRenamed).sameTicket == 1)
+        #expect(cue(ranked, sameRenamed).lineage == 0)
+        #expect(cue(ranked, linked).sameTicket == 0)
         #expect(cue(ranked, linked).lineage == 1)
-        #expect(cue(ranked, sameTicket).lineage == 0)
+        #expect(cue(ranked, stranger).sameTicket == 0)
         #expect(cue(ranked, stranger).lineage == 0)
-        #expect(ranked[0].score >= RideSimilarity.lineageBase)
-        #expect(ranked[1].score < RideSimilarity.lineageBase)
+        #expect(ranked[0].score >= RideSimilarity.sameTicketWeight)
+        #expect(ranked[1].score >= RideSimilarity.sameTicketWeight)
+        #expect(ranked[2].score >= RideSimilarity.lineageWeight)
+        #expect(ranked[2].score < RideSimilarity.sameTicketWeight)
+        #expect(ranked[3].score < RideSimilarity.lineageWeight)
     }
 
-    @Test func hourBandAndDayKindAreSmallMultipliers() {
+    @Test func hourAffinityIsContinuousWithNoElevenOClockCliffAndIgnoresDayKind() {
         let calendar = tokyo
-        let mondayMorning = date(2026, 1, 5, 9, calendar)
+        let queryAt = date(2026, 1, 5, 10, minute: 59, calendar)
+        let beforeEleven = ride(title: "週報作成", at: date(2026, 1, 5, 10, minute: 58, calendar))
+        let afterEleven = ride(title: "週報作成", at: date(2026, 1, 5, 11, minute: 1, calendar))
+        let earlyMorning = ride(title: "週報作成", at: date(2026, 1, 5, 5, minute: 0, calendar))
+
+        let ranked = RideSimilarity.rank(
+            query: makeQuery(title: "週報作成", at: queryAt),
+            rides: [earlyMorning, afterEleven, beforeEleven],
+            calendar: calendar
+        )
+        #expect(ranked.map(\.ride.id) == [beforeEleven.id, afterEleven.id, earlyMorning.id])
+        let h1 = exp(-0.5 * pow((1.0 / 60.0) / 3.0, 2))
+        let h2 = exp(-0.5 * pow((2.0 / 60.0) / 3.0, 2))
+        let expectedRatio = (1 + 0.08 * h1) / (1 + 0.08 * h2)
+        #expect(abs((ranked[0].score / ranked[1].score) - expectedRatio) < 1e-9)
+        #expect(ranked[1].score > ranked[2].score)
+
+        // 日付跨ぎの循環距離: 23:50 と 00:10 は 20 分差、20:00 より近い。
+        let lateNight = date(2026, 1, 5, 23, minute: 50, calendar)
+        let afterMidnight = ride(title: "週報作成", at: date(2026, 1, 4, 0, minute: 10, calendar))
+        let evening = ride(title: "週報作成", at: date(2026, 1, 5, 20, minute: 0, calendar))
+        let wrapRanked = RideSimilarity.rank(
+            query: makeQuery(title: "週報作成", at: lateNight),
+            rides: [evening, afterMidnight],
+            calendar: calendar
+        )
+        #expect(wrapRanked.map(\.ride.id) == [afterMidnight.id, evening.id])
+
+        // 平日・休日（土日と祝日）では差を付けない。
         let mondayEvening = date(2026, 1, 5, 20, calendar)
         let sundayEvening = date(2026, 1, 4, 20, calendar)
         let newYear = date(2026, 1, 1, 20, calendar)
-        let morning = ride(title: "週報作成", at: mondayMorning)
-        let evening = ride(title: "週報作成", at: mondayEvening)
-        let weekend = ride(title: "週報作成", at: sundayEvening)
-        let holiday = ride(title: "週報作成", at: newYear)
-
-        let atEvening = RideSimilarity.rank(
+        let dayKindRanked = RideSimilarity.rank(
             query: makeQuery(title: "週報作成", at: mondayEvening),
-            rides: [morning, evening],
+            rides: [
+                ride(title: "週報作成", at: mondayEvening),
+                ride(title: "週報作成", at: sundayEvening),
+                ride(title: "週報作成", at: newYear),
+            ],
             calendar: calendar
         )
-        #expect(atEvening.map(\.ride.id) == [evening.id, morning.id])
-        #expect(cue(atEvening, evening).hourBand == 1)
-        #expect(cue(atEvening, morning).hourBand == 0)
-        let ratio = atEvening[0].score / atEvening[1].score
-        #expect(abs(ratio - RideSimilarity.hourBandFactor) < 0.000_001)
+        #expect(abs(dayKindRanked[0].score - dayKindRanked[1].score) < 1e-12)
+        #expect(abs(dayKindRanked[0].score - dayKindRanked[2].score) < 1e-12)
 
-        let onMonday = RideSimilarity.rank(
-            query: makeQuery(title: "週報作成", at: mondayEvening),
-            rides: [weekend, evening],
+        // 時刻が一致しても内容一致が 0 なら類似度は 0。
+        let zeroContent = RideSimilarity.rank(
+            query: makeQuery(title: "週報作成", at: queryAt),
+            rides: [ride(title: "買い物", at: queryAt)],
             calendar: calendar
         )
-        #expect(onMonday.map(\.ride.id) == [evening.id, weekend.id])
-        #expect(cue(onMonday, evening).dayKind == 1)
-        #expect(cue(onMonday, weekend).dayKind == 0)
-
-        let onHoliday = RideSimilarity.rank(
-            query: makeQuery(title: "週報作成", at: newYear),
-            rides: [holiday, evening],
-            calendar: calendar
-        )
-        #expect(onHoliday.map(\.ride.id) == [holiday.id, evening.id])
-        #expect(cue(onHoliday, holiday).dayKind == 1)
-        #expect(cue(onHoliday, evening).dayKind == 0)
+        #expect(zeroContent[0].score == 0)
     }
 
     @Test func rank_isDeterministicAndBreaksTiesByRecencyThenID() {
         let calendar = tokyo
         let at = date(2026, 1, 5, 9, calendar)
-        let older = ride(title: "週報", at: at.addingTimeInterval(-60))
-        let newer = ride(title: "週報", at: at.addingTimeInterval(60))
+        let older = ride(title: "週報", at: at.addingTimeInterval(-86_400))
+        let newer = ride(title: "週報", at: at.addingTimeInterval(86_400))
         var firstID = UUID()
         var secondID = UUID()
         if firstID.uuidString > secondID.uuidString {
@@ -165,18 +188,32 @@ struct RideSimilarityTests {
         #expect(forward.map(\.ride.id) == [newer.id, lowID.id, highID.id, older.id])
     }
 
-    @Test func estimateUsesSimilarRidesOnceThreeExist() {
-        let matches = (0..<3).map { _ in scored(title: 1, tag: 0, lineage: 0) }
-        let weak = scored(title: 0, tag: 0, lineage: 0)
-        let enough = RideSimilarity.ridesForEstimate(matches + [weak])
-        #expect(enough.count == 3)
-        #expect(enough.allSatisfy { $0.hasContentMatch })
-        #expect(RideSimilarity.ridesForEstimate([matches[0], weak, weak]).count == 3)
+    @Test func weight_halvesEveryFourteenDaysAndClampsFuture() {
+        let calendar = tokyo
+        let at = date(2026, 1, 19, 9, calendar)
+        let today = ride(title: "週報", at: at)
+        let twoWeeksAgo = ride(title: "週報", at: at.addingTimeInterval(-14 * 86_400))
+        let future = ride(title: "週報", at: at.addingTimeInterval(3 * 86_400))
+        let zero = ride(title: "買い物", at: at)
+        let ranked = RideSimilarity.rank(
+            query: makeQuery(title: "週報", at: at),
+            rides: [today, twoWeeksAgo, future, zero],
+            calendar: calendar
+        )
+        let wToday = RideSimilarity.weight(of: ranked.first { $0.ride.id == today.id }!, at: at)
+        let wOld = RideSimilarity.weight(of: ranked.first { $0.ride.id == twoWeeksAgo.id }!, at: at)
+        let wFuture = RideSimilarity.weight(of: ranked.first { $0.ride.id == future.id }!, at: at)
+        let wZero = RideSimilarity.weight(of: ranked.first { $0.ride.id == zero.id }!, at: at)
+        #expect(abs((wOld / wToday) - 0.5) < 1e-12)
+        #expect(abs(wFuture - wToday) < 1e-12)
+        #expect(wZero == 0)
     }
 
-    @Test func lineageBaseStaysAboveAPerfectSituationalScore() {
-        let ceiling = RideSimilarity.hourBandFactor * RideSimilarity.dayKindFactor
-        #expect(RideSimilarity.lineageBase > ceiling)
+    @Test func sameTicketOutranksLineageWhichOutranksContentCeiling() {
+        let contentCeiling = 1.0 * (1 + RideSimilarity.hourAffinityGain)
+        let lineageCeiling = RideSimilarity.lineageWeight * (1 + RideSimilarity.hourAffinityGain)
+        #expect(RideSimilarity.lineageWeight > contentCeiling)
+        #expect(RideSimilarity.sameTicketWeight > lineageCeiling)
     }
 
     @Test func batchSlackAndDaySlots() {
@@ -335,7 +372,7 @@ struct RideSimilarityTests {
         #expect(snapshot.predictedMinutes == 22)
     }
 
-    @Test func suggestion_fallsBackUntilThreeSimilarRidesExist() throws {
+    @Test func suggestion_doesNotFallBackToUnrelatedRides() throws {
         let container = try AppModelContainer.make(inMemory: true)
         let context = ModelContext(container)
         let named = Ticket(title: "週報", estimatedSeconds: 20 * 60)
@@ -349,8 +386,7 @@ struct RideSimilarityTests {
             arrived(context, ticket: other, active: 5 * 60),
             arrived(context, ticket: other, active: 5 * 60),
         ]
-        let broad = EstimateHeuristic.suggestion(title: "週報", sessions: sessions)
-        #expect(broad?.sampleCount == 5)
+        #expect(EstimateHeuristic.suggestion(title: "週報", sessions: sessions) == nil)
 
         let focused = EstimateHeuristic.suggestion(
             title: "週報",
@@ -374,15 +410,17 @@ struct RideSimilarityTests {
         context.insert(TaskLineage(kind: .continuation, parent: parent, child: child))
         try context.save()
 
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         let sessions = [
-            arrived(context, ticket: parent, active: 50 * 60),
-            arrived(context, ticket: stranger, active: 10 * 60),
-            arrived(context, ticket: stranger, active: 10 * 60),
-            arrived(context, ticket: unrelated, active: 30 * 60),
+            arrived(context, ticket: parent, active: 50 * 60, at: now),
+            arrived(context, ticket: parent, active: 50 * 60, at: now),
+            arrived(context, ticket: stranger, active: 10 * 60, at: now),
+            arrived(context, ticket: stranger, active: 10 * 60, at: now),
+            arrived(context, ticket: unrelated, active: 30 * 60, at: now),
         ]
-        let snapshot = BoardingForecast.make(now: .now, ticket: child, sessions: sessions)
-        #expect(snapshot.sampleCount == 3)
-        #expect(snapshot.predictedMinutes == 10)
+        let snapshot = BoardingForecast.make(now: now, ticket: child, sessions: sessions)
+        #expect(snapshot.sampleCount == 4)
+        #expect(snapshot.predictedMinutes == 50)
     }
 
     @Test func exportOmitsExcludedRidesFromCandidatesAndReadsSlackFromBlockTimes() throws {
@@ -436,17 +474,17 @@ struct RideSimilarityTests {
         scored.first { $0.ride.id == ride.id }!.cues
     }
 
-    private func scored(title: Double, tag: Double, lineage: Double) -> RideSimilarity.ScoredRide {
+    private func scored(title: Double, tag: Double, lineage: Double, sameTicket: Double = 0) -> RideSimilarity.ScoredRide {
         RideSimilarity.ScoredRide(
             ride: ride(title: "", at: .now),
             cues: RideSimilarity.CueScores(
                 titleNGram: title,
                 tag: tag,
                 lineage: lineage,
-                hourBand: 0,
-                dayKind: 0
+                sameTicket: sameTicket,
+                hourAffinity: 0
             ),
-            score: title + tag + lineage
+            score: 3 * sameTicket + 2 * lineage + 0.65 * title + 0.35 * tag
         )
     }
 
@@ -491,8 +529,15 @@ struct RideSimilarityTests {
         return calendar
     }
 
-    private func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ calendar: Calendar) -> Date {
-        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: 0))!
+    private func date(
+        _ year: Int,
+        _ month: Int,
+        _ day: Int,
+        _ hour: Int,
+        minute: Int = 0,
+        _ calendar: Calendar
+    ) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
     }
 
     private func arrived(

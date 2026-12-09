@@ -50,6 +50,7 @@ enum FocusUIPreview {
     static let bundleSpreadArgument = "-uiPreviewBundleSpread"
     static let bundleFocusArgument = "-uiPreviewBundleFocus"
     static let bundleFanDemoArgument = "-uiPreviewBundleFanDemo"
+    static let bundleFingerSArgument = "-uiPreviewBundleFingerS"
 
     static func parsedState() -> String? {
         let args = ProcessInfo.processInfo.arguments
@@ -81,6 +82,14 @@ enum FocusUIPreview {
 
     static var wantsBundleFanDemo: Bool {
         ProcessInfo.processInfo.arguments.contains(bundleFanDemoArgument)
+    }
+
+    static var requestedBundleFingerS: Double? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: bundleFingerSArgument), index + 1 < args.count else {
+            return nil
+        }
+        return Double(args[index + 1])
     }
 
     static var isActive: Bool { parsedState() != nil }
@@ -120,13 +129,12 @@ enum FocusUIPreview {
         switch state {
         case "shutdownBundle", "shutdownBundlePeel", "shutdownBundleLandscape", "shutdownBundlePeelLandscape",
             "historyBundle", "historyBundleLandscape", "historyEmptyBundle",
-            "historyBundleMany", "historyBundleManyLandscape",
-            "historyBundleViewer", "historyBundleViewerLandscape",
-            "historyBundleViewerBoundary", "historyBundleViewerBoundaryLandscape":
+            "historyBundleMany", "historyBundleManyLandscape":
             try configureTicketBundlePreview(manager: manager, context: context, state: state)
             manager.uiPreviewLandscape = wantsLandscape
             manager.uiPreviewBundleSpread = requestedBundleSpread
             manager.uiPreviewBundleFocus = requestedBundleFocus
+            manager.uiPreviewBundleFingerS = requestedBundleFingerS
             manager.uiPreviewBundleFanDemo = wantsBundleFanDemo
             return
         case "sealGallery":

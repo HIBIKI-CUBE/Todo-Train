@@ -47,19 +47,19 @@ struct StampedMarsTicketFace: View {
             )
             if showsLogLines {
                 logLines
-                    .padding(10)
-                    .frame(width: baseTicketSize.width - 20, alignment: .leading)
-                    .frame(maxHeight: 36, alignment: .bottomLeading)
-                    .clipped()
+                    .padding(.leading, MarsTicketSpec.contentPad)
+                    .padding(.bottom, 26)
+                    .frame(maxWidth: baseTicketSize.width * 0.56, alignment: .leading)
                     .frame(width: baseTicketSize.width, height: baseTicketSize.height, alignment: .bottomLeading)
             }
         }
         .frame(width: baseTicketSize.width, height: baseTicketSize.height)
         .background(MarsTicketSpec.paper)
-        .compositingGroup()
         .scaleEffect(scale, anchor: .bottom)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
+    }
+
+    var accessibilityLabelText: String {
+        accessibilityLabel
     }
 
     private var logLines: some View {

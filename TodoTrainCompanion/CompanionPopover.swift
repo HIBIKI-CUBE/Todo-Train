@@ -65,7 +65,9 @@ struct CompanionPopover: View {
                 Text(failure)
                     .font(.callout)
                     .foregroundStyle(.red)
-            } else if let status = runtime.lastStatus, runtime.connection == .disconnected {
+            } else if let status = runtime.lastStatus,
+                      view.canReconnect,
+                      status != SyncCopy.relayDisconnected {
                 Text(status)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -88,7 +90,7 @@ struct CompanionPopover: View {
             }
 
             if view.canReconnect {
-                Button("つなぎ直す") {
+                Button(SyncCopy.reconnect) {
                     runtime.reconnect()
                 }
                 .buttonStyle(.bordered)
@@ -111,16 +113,9 @@ struct CompanionPopover: View {
                 .buttonStyle(.bordered)
             }
 
-            if view.canPause {
-                Button("停車") {
-                    Task { await runtime.sendPause() }
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(view.isSending)
-            } else if view.canResume {
-                Button("再乗車") {
-                    Task { await runtime.sendResume() }
+            if view.canPause || view.canResume {
+                Button(view.canResume ? "再乗車" : "停車") {
+                    Task { await runtime.sendPauseOrResume() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
@@ -224,7 +219,7 @@ struct RelaySettingsView: View {
             }
             Button("やめる", role: .cancel) {}
         } message: {
-            Text("この Mac とのつながりを解除します。つなぎ直すときは、もう一度画面を向けます。")
+            Text("この Mac とのつながりを解除します。再接続するときは、もう一度画面を向けます。")
         }
     }
 }

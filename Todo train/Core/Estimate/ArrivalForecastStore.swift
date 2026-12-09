@@ -80,12 +80,19 @@ final class ArrivalForecastStore {
         )
     }
 
+    func cachedEntry(for ticketID: UUID) -> Entry? {
+        cache[ticketID]
+    }
+
     func lookup(
         ticket: Ticket,
         sessions: [WorkSession],
         now: Date = .now,
         calendar: Calendar = .current
     ) -> Lookup {
+        guard cache[ticket.id] != nil else {
+            return .miss
+        }
         guard let context = BoardingForecast.forecastContext(
             ticket: ticket,
             sessions: sessions,
@@ -168,6 +175,15 @@ final class ArrivalForecastStore {
             calendar: calendar
         )
         return await finish(ticketID: ticketID, forecast: forecast, priority: priority)
+    }
+
+    /// 似たきっぷ探しを終えたあとの仕上げ。文脈は呼び出し側が渡す。
+    func refinePrepared(
+        ticketID: UUID,
+        context: ArrivalForecastContext,
+        priority: ArrivalForecastPriority = .warm
+    ) async -> Int? {
+        await finish(ticketID: ticketID, forecast: context, priority: priority)
     }
 
     private func finish(
