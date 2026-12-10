@@ -35,6 +35,7 @@ struct HubView: View {
     @State private var slotFrameCache = HubSlotFrameCache()
     @State private var boardFrameCache = HubRectCache()
     @State private var boardGlobalFrameCache = HubRectCache()
+    @State private var deckGlobalFrameCache = HubRectCache()
     @State private var departingTicketID: UUID?
     /// 掲示板の発車を押したあと。切符が飛び終えたら乗車を始める。
     @State private var hubDeparture: HubDeparture?
@@ -53,6 +54,7 @@ struct HubView: View {
     @State private var reservationEnterTask: Task<Void, Never>?
     @State private var reservationBoardFrame: CGRect = .null
     @State private var reservationBoardGlobalFrame: CGRect = .null
+    @State private var reservationDeckGlobalFrame: CGRect = .null
     @State private var reservationDeckWidth: CGFloat = 0
     @State private var topBarTopInWindow: CGFloat = 54
     @State private var reservationOccupancyMarks: [TimetableOccupancyMark] = []
@@ -453,7 +455,8 @@ struct HubView: View {
                 },
                 landscapeColumns: reservationLandscapeColumns,
                 canvasOriginInGlobal: reservationCanvasOriginInGlobal,
-                boardFrameInGlobal: reservationBoardGlobalFrame
+                boardFrameInGlobal: reservationBoardGlobalFrame,
+                deckFrameInGlobal: reservationDeckGlobalFrame
             )
         }
     }
@@ -802,6 +805,11 @@ struct HubView: View {
                         requestBoard(ticket, swipeOffsetX: x)
                     }
                 )
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    if !frame.isNull, frame.width > 1, !isReservationLayerMounted, focusedTicketID == nil, landscapeDeparture == nil {
+                        deckGlobalFrameCache.rect = frame
+                    }
+                }
                 .onPreferenceChange(TicketDeckFrameKey.self) { deckFrame in
                     consumeDeckFrame(deckFrame)
                 }
@@ -1042,6 +1050,7 @@ struct HubView: View {
             ticketSlotFrames = currentSlots
             reservationBoardFrame = boardFrameCache.rect
             reservationBoardGlobalFrame = boardGlobalFrameCache.rect
+            reservationDeckGlobalFrame = deckGlobalFrameCache.rect
             reservationDeckWidth = slotFrameCache.deckFrame.width
             isReservationLayerMounted = true
         }
@@ -1064,6 +1073,7 @@ struct HubView: View {
         ticketSlotFrames = recomputedSlotFrames()
         reservationBoardFrame = boardFrameCache.rect
         reservationBoardGlobalFrame = boardGlobalFrameCache.rect
+        reservationDeckGlobalFrame = deckGlobalFrameCache.rect
         reservationDeckWidth = slotFrameCache.deckFrame.width
         withAnimation(ReservationMotion.toggle) {
             isReserving = false
