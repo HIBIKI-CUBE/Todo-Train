@@ -59,8 +59,6 @@ struct HubView: View {
     @State private var topBarTopInWindow: CGFloat = 54
     @State private var reservationOccupancyMarks: [TimetableOccupancyMark] = []
     @State private var reservationCanvasOriginInGlobal: CGPoint?
-    /// 予約中も駅名標の段の高さを保つ。0 のままならまだ測っていない。
-    @State private var serviceHeaderHeight: CGFloat = 0
     /// MASTER の押し続けで終わった運行日。まとめを閉じたら捨てる。
     @State private var endedServiceDayKey: String?
     @State private var endedServiceStartedAt: Date?
@@ -574,9 +572,6 @@ struct HubView: View {
                     )
                     .frame(width: columns.boardWidth)
                     .padding(.leading, HubLandscapeLayout.boardLeading)
-                    occupancyStationSign
-                        .frame(width: columns.boardWidth)
-                        .padding(.leading, HubLandscapeLayout.boardLeading)
                     if !sessionManager.pausedSessions.isEmpty {
                         pausedBlock
                     }
@@ -639,31 +634,10 @@ struct HubView: View {
 
     private func serviceBlock(reservations: [Ticket]) -> some View {
         VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
-            occupancyStationSign
             departureBoard(reservations: reservations)
                 .padding(.horizontal, TrainTheme.Space.md)
         }
         .padding(.top, TrainTheme.Space.sm)
-    }
-
-    private var occupancyStationSign: some View {
-        HubOccupancyStationSign()
-            .padding(.horizontal, TrainTheme.Space.md)
-            .opacity(isReserving ? 0 : 1)
-            .allowsHitTesting(!isReserving)
-            .accessibilityHidden(isReserving)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height
-            } action: { height in
-                if !isReserving, height > 1, abs(serviceHeaderHeight - height) > 0.5 {
-                    serviceHeaderHeight = height
-                }
-            }
-            .frame(
-                height: isReserving && serviceHeaderHeight > 1 ? serviceHeaderHeight : nil,
-                alignment: .top
-            )
-            .animation(ReservationMotion.toggle, value: isReserving)
     }
 
     private func departureBoard(
