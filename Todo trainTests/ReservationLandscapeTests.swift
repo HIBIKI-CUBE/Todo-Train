@@ -320,6 +320,111 @@ struct ReservationLandscapeTests {
         #expect(abs(resisted - (-108)) < tolerance)
     }
 
+    // MARK: - Deck Stack Slot (Global)
+
+    @Test func isDeckFrameSane_acceptSaneWidthAndRejectsAbnormal() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let columnsRight: CGFloat = 402
+        #expect(layout.isDeckFrameSane(
+            deckInGlobal: CGRect(x: 510, y: 90, width: 402, height: 300),
+            columnsRight: columnsRight
+        ))
+        #expect(!layout.isDeckFrameSane(
+            deckInGlobal: CGRect(x: 510, y: 90, width: 677, height: 300),
+            columnsRight: columnsRight
+        ))
+        #expect(!layout.isDeckFrameSane(
+            deckInGlobal: CGRect(x: 510, y: 90, width: 134, height: 300),
+            columnsRight: columnsRight
+        ))
+        #expect(!layout.isDeckFrameSane(
+            deckInGlobal: .null,
+            columnsRight: columnsRight
+        ))
+    }
+
+    @Test func stackSlotCenterLocal_placesFirstCardAtExpectedLocalCenter() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayInGlobal = CGRect(x: 0, y: 0, width: 956, height: 440)
+        let columnsRight: CGFloat = 402
+        let flowCenterX: CGFloat = 448 + 62
+        let deckInGlobal = CGRect(x: 510, y: 90, width: 402, height: 300)
+        let faceHeight: CGFloat = 220
+        let peekStep = MarsTicketSpec.HubStack.peekStep
+        #expect(peekStep == 104)
+
+        let center0 = layout.stackSlotCenterLocal(
+            index: 0,
+            deckInGlobal: deckInGlobal,
+            overlayInGlobal: overlayInGlobal,
+            columnsRight: columnsRight,
+            flowCenterX: flowCenterX,
+            faceHeight: faceHeight,
+            peekStep: peekStep
+        )
+        #expect(center0 != nil)
+        #expect(center0!.x == 510)
+        #expect(center0!.y == 200)
+
+        let center2 = layout.stackSlotCenterLocal(
+            index: 2,
+            deckInGlobal: deckInGlobal,
+            overlayInGlobal: overlayInGlobal,
+            columnsRight: columnsRight,
+            flowCenterX: flowCenterX,
+            faceHeight: faceHeight,
+            peekStep: peekStep
+        )
+        #expect(center2 != nil)
+        #expect(abs(center2!.y - center0!.y - 208) < tolerance)
+    }
+
+    @Test func stackSlotCenterLocal_returnsNilWhenDeckFrameIsInsane() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayInGlobal = CGRect(x: 0, y: 0, width: 956, height: 440)
+        let center = layout.stackSlotCenterLocal(
+            index: 0,
+            deckInGlobal: CGRect(x: 510, y: 90, width: 677, height: 300),
+            overlayInGlobal: overlayInGlobal,
+            columnsRight: 402,
+            flowCenterX: 510,
+            faceHeight: 220,
+            peekStep: MarsTicketSpec.HubStack.peekStep
+        )
+        #expect(center == nil)
+    }
+
+    @Test func stackSlotCenterLocal_stableWhenOverlayGlobalInputsMatchDespiteNavCollapse() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let deckInGlobal = CGRect(x: 510, y: 90, width: 402, height: 300)
+        let overlayInGlobal = CGRect(x: 0, y: 0, width: 956, height: 440)
+        let args = (
+            columnsRight: CGFloat(402),
+            flowCenterX: CGFloat(510),
+            faceHeight: CGFloat(220),
+            peekStep: MarsTicketSpec.HubStack.peekStep
+        )
+        let beforeNavHidden = layout.stackSlotCenterLocal(
+            index: 0,
+            deckInGlobal: deckInGlobal,
+            overlayInGlobal: overlayInGlobal,
+            columnsRight: args.columnsRight,
+            flowCenterX: args.flowCenterX,
+            faceHeight: args.faceHeight,
+            peekStep: args.peekStep
+        )
+        let afterNavHidden = layout.stackSlotCenterLocal(
+            index: 0,
+            deckInGlobal: deckInGlobal,
+            overlayInGlobal: overlayInGlobal,
+            columnsRight: args.columnsRight,
+            flowCenterX: args.flowCenterX,
+            faceHeight: args.faceHeight,
+            peekStep: args.peekStep
+        )
+        #expect(beforeNavHidden == afterNavHidden)
+    }
+
     // MARK: - Global Canvas Alignment
 
     @Test func overlayInCanvas_mapsLayerGlobalFrameThroughCanvasOrigin() {

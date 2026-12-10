@@ -295,5 +295,28 @@ extension ReservationFlowLayout {
                 height: height
             )
         }
+
+        /// グローバル座標で測ったデッキの枠が、右カラムの幅として妥当か。
+        static func isDeckFrameSane(deckInGlobal: CGRect, columnsRight: CGFloat) -> Bool {
+            !deckInGlobal.isNull
+                && deckInGlobal.width >= columnsRight - 40
+                && deckInGlobal.width <= columnsRight + 2
+        }
+
+        /// 積んだ切符の始点（層のローカル座標）。x は右カラムの中心に固定する。
+        /// y はグローバル座標のデッキ枠から決める。デッキ枠が妥当でないときは nil。
+        static func stackSlotCenterLocal(
+            index: Int,
+            deckInGlobal: CGRect,
+            overlayInGlobal: CGRect,
+            columnsRight: CGFloat,
+            flowCenterX: CGFloat,
+            faceHeight: CGFloat,
+            peekStep: CGFloat
+        ) -> CGPoint? {
+            guard isDeckFrameSane(deckInGlobal: deckInGlobal, columnsRight: columnsRight) else { return nil }
+            let topGlobal = deckInGlobal.minY + CGFloat(index) * peekStep
+            return CGPoint(x: flowCenterX, y: topGlobal + faceHeight / 2 - overlayInGlobal.minY)
+        }
     }
 }
