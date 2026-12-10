@@ -626,6 +626,7 @@ struct ReservationModeLayer: View {
     let onRemoveReservation: (Ticket) -> [Ticket]
     let landscapeColumns: HubLandscapeLayout.Columns?
     let canvasOriginInGlobal: CGPoint?
+    let boardFrameInGlobal: CGRect
 
     @State private var model: ReservationFlowModel
     /// 選んだ入れる位置（行のあいだの番号）。nil は末尾。入れたあとと、予約モードを出たときに末尾へ戻る。
@@ -646,7 +647,8 @@ struct ReservationModeLayer: View {
         onReserveTicket: @escaping (Ticket, Int) -> ReservationFlowModel.ReserveAttemptResult,
         onRemoveReservation: @escaping (Ticket) -> [Ticket],
         landscapeColumns: HubLandscapeLayout.Columns? = nil,
-        canvasOriginInGlobal: CGPoint? = nil
+        canvasOriginInGlobal: CGPoint? = nil,
+        boardFrameInGlobal: CGRect = .null
     ) {
         self.isReserving = isReserving
         self.stackTickets = stackTickets
@@ -662,6 +664,7 @@ struct ReservationModeLayer: View {
         self.onRemoveReservation = onRemoveReservation
         self.landscapeColumns = landscapeColumns
         self.canvasOriginInGlobal = canvasOriginInGlobal
+        self.boardFrameInGlobal = boardFrameInGlobal
         // 最初の 1 フレームから切符を並べる。onAppear で後から差すと、初回だけ状態の変化が描画に乗らない。
         _model = State(initialValue: ReservationFlowModel(tickets: stackTickets))
         // 掲示板の高さは本物の掲示板の枠から始める。あとから測り直して投入口の位置が動くのを避ける。
@@ -1148,11 +1151,11 @@ extension ReservationModeLayer {
                     width: columns.boardWidth,
                     height: HubDepartureBoard.Layout.boardHeight
                 )
-                if !boardFrameInCanvas.isNull, boardFrameInCanvas.width > 1, boardFrameInCanvas.height > 1 {
-                    let measured = ReservationFlowLayout.Landscape.boardAndSlotRects(
-                        boardInCanvas: boardFrameInCanvas,
-                        overlayInCanvas: overlayInCanvas
-                    ).board
+                if !boardFrameInGlobal.isNull, boardFrameInGlobal.width > 1, boardFrameInGlobal.height > 1 {
+                    let measured = ReservationFlowLayout.Landscape.boardLocalRect(
+                        boardInGlobal: boardFrameInGlobal,
+                        overlayInGlobal: geo.frame(in: .global)
+                    )
                     if ReservationFlowLayout.Landscape.isBoardGroupVisible(
                         board: measured,
                         overlayWidth: overlaySize.width
@@ -1264,6 +1267,8 @@ extension ReservationModeLayer {
                 overlayInCanvas \(String(describing: overlayInCanvas))
                 canvasOriginInGlobal \(String(describing: canvasOriginInGlobal))
                 slotTrailingX \(slotTrailingX)
+                boardFrameInGlobal \(String(describing: boardFrameInGlobal))
+                overlayInGlobal \(String(describing: geo.frame(in: .global)))
                 """)
                 .font(.system(size: 9, design: .monospaced))
                 .foregroundStyle(.white)
@@ -1278,7 +1283,7 @@ extension ReservationModeLayer {
             .onAppear {
                 #if DEBUG
                 Logger(subsystem: Bundle.main.bundleIdentifier ?? "TodoTrain", category: "ReservationLandscape")
-                    .info("boardFrameInCanvas=\(String(describing: boardFrameInCanvas), privacy: .public) boardStart=\(String(describing: boardStart), privacy: .public) boardTopY=\(boardTopY, privacy: .public) boardHeight=\(boardHeight, privacy: .public) overlayInCanvas=\(String(describing: overlayInCanvas), privacy: .public) overlaySize=\(String(describing: overlaySize), privacy: .public) overlayGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) canvasOriginInGlobal=\(String(describing: canvasOriginInGlobal), privacy: .public) flowCenter=\(String(describing: flowCenter), privacy: .public) isReserving=\(isReserving, privacy: .public)")
+                    .info("boardFrameInCanvas=\(String(describing: boardFrameInCanvas), privacy: .public) boardStart=\(String(describing: boardStart), privacy: .public) boardTopY=\(boardTopY, privacy: .public) boardHeight=\(boardHeight, privacy: .public) overlayInCanvas=\(String(describing: overlayInCanvas), privacy: .public) overlaySize=\(String(describing: overlaySize), privacy: .public) overlayGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) canvasOriginInGlobal=\(String(describing: canvasOriginInGlobal), privacy: .public) flowCenter=\(String(describing: flowCenter), privacy: .public) isReserving=\(isReserving, privacy: .public) boardFrameInGlobal=\(String(describing: boardFrameInGlobal), privacy: .public) overlayInGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public)")
                 #endif
                 model.updateGeometry(slitCenterY: slitCenterX, flowCenterY: flowCenter.x)
             }
@@ -1291,7 +1296,7 @@ extension ReservationModeLayer {
             .onChange(of: isReserving) { _, reserving in
                 #if DEBUG
                 Logger(subsystem: Bundle.main.bundleIdentifier ?? "TodoTrain", category: "ReservationLandscape")
-                    .info("boardFrameInCanvas=\(String(describing: boardFrameInCanvas), privacy: .public) boardStart=\(String(describing: boardStart), privacy: .public) boardTopY=\(boardTopY, privacy: .public) boardHeight=\(boardHeight, privacy: .public) overlayInCanvas=\(String(describing: overlayInCanvas), privacy: .public) overlaySize=\(String(describing: overlaySize), privacy: .public) overlayGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) canvasOriginInGlobal=\(String(describing: canvasOriginInGlobal), privacy: .public) flowCenter=\(String(describing: flowCenter), privacy: .public) isReserving=\(isReserving, privacy: .public)")
+                    .info("boardFrameInCanvas=\(String(describing: boardFrameInCanvas), privacy: .public) boardStart=\(String(describing: boardStart), privacy: .public) boardTopY=\(boardTopY, privacy: .public) boardHeight=\(boardHeight, privacy: .public) overlayInCanvas=\(String(describing: overlayInCanvas), privacy: .public) overlaySize=\(String(describing: overlaySize), privacy: .public) overlayGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) canvasOriginInGlobal=\(String(describing: canvasOriginInGlobal), privacy: .public) flowCenter=\(String(describing: flowCenter), privacy: .public) isReserving=\(isReserving, privacy: .public) boardFrameInGlobal=\(String(describing: boardFrameInGlobal), privacy: .public) overlayInGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public)")
                 #endif
                 requestedInsert = nil
                 if reserving {

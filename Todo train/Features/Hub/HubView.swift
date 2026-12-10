@@ -34,6 +34,7 @@ struct HubView: View {
     @State private var ticketSlotFrames: [UUID: CGRect] = [:]
     @State private var slotFrameCache = HubSlotFrameCache()
     @State private var boardFrameCache = HubRectCache()
+    @State private var boardGlobalFrameCache = HubRectCache()
     @State private var departingTicketID: UUID?
     /// 掲示板の発車を押したあと。切符が飛び終えたら乗車を始める。
     @State private var hubDeparture: HubDeparture?
@@ -51,6 +52,7 @@ struct HubView: View {
     @State private var reservationExitTask: Task<Void, Never>?
     @State private var reservationEnterTask: Task<Void, Never>?
     @State private var reservationBoardFrame: CGRect = .null
+    @State private var reservationBoardGlobalFrame: CGRect = .null
     @State private var reservationDeckWidth: CGFloat = 0
     @State private var topBarTopInWindow: CGFloat = 54
     @State private var reservationOccupancyMarks: [TimetableOccupancyMark] = []
@@ -161,9 +163,9 @@ struct HubView: View {
         verticalSizeClass == .compact
     }
 
-    /// 縦持ちの予約中だけ、ナビとツールバーを隠す。横持ちの 2 カラムでは出し続ける。
+    /// 予約中は、ナビとツールバーとタブバーを隠す。縦横とも。
     private var reservationHidesChrome: Bool {
-        isReserving && reservationLandscapeColumns == nil
+        isReserving
     }
 
     /// Ticket lift does not hide chrome (toolbar(.hidden) mid-flight caused layout がくつき).
@@ -450,7 +452,8 @@ struct HubView: View {
                     return stackTickets
                 },
                 landscapeColumns: reservationLandscapeColumns,
-                canvasOriginInGlobal: reservationCanvasOriginInGlobal
+                canvasOriginInGlobal: reservationCanvasOriginInGlobal,
+                boardFrameInGlobal: reservationBoardGlobalFrame
             )
         }
     }
@@ -563,7 +566,8 @@ struct HubView: View {
                     departureBoard(
                         reservations: reservations,
                         isLandscapeLifted: isLandscapeLifted || landscapeDeparture != nil,
-                        frameSpace: .named("hubLeftColumn")
+                        leftColumnShiftX: leftShiftX,
+                        onGlobalFrame: { boardGlobalFrameCache.rect = $0 }
                     )
                     .frame(width: columns.boardWidth)
                     .padding(.leading, HubLandscapeLayout.boardLeading)
@@ -576,7 +580,6 @@ struct HubView: View {
                 }
                 .padding(.bottom, TrainTheme.Space.lg)
             }
-            .coordinateSpace(.named("hubLeftColumn"))
             .scrollDisabled(isPresentingOnDeck || isReservationLayerMounted || landscapeDeparture != nil)
             .opacity(isLandscapeLifted ? 0 : 1)
             .animation(.easeInOut(duration: 0.18), value: isLandscapeLifted)
@@ -664,7 +667,8 @@ struct HubView: View {
         reservations: [Ticket],
         isLandscapeLifted: Bool = false,
         reserveEnabled: Bool = true,
-        frameSpace: CoordinateSpace = .named(HubTicketCanvas.spaceName)
+        leftColumnShiftX: CGFloat = 0,
+        onGlobalFrame: ((CGRect) -> Void)? = nil
     ) -> some View {
         HubDepartureBoard(
             reservations: reservations,
@@ -687,20 +691,20 @@ struct HubView: View {
                 Color.clear
                     .preference(
                         key: DepartureBoardFrameKey.self,
-                        value: geo.frame(in: frameSpace)
+                        value: geo.frame(in: .named(HubTicketCanvas.spaceName))
                     )
                     .allowsHitTesting(false)
             }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            if !frame.isNull, frame.width > 1, !isReservationLayerMounted, !isLandscapeLifted, abs(leftColumnShiftX) < 0.5 {
+                onGlobalFrame?(frame)
+            }
+        }
         .onPreferenceChange(DepartureBoardFrameKey.self) { frame in
             // 予約層と、横持ちで持ち上げたあいだは枠を固定する。左へ 28pt ずれた値を書かない。
-            if !frame.isNull, !isReservationLayerMounted, !isLandscapeLifted {
-                boardFrameCache.rect = frameSpace == .named("hubLeftColumn")
-                    ? ReservationFlowLayout.Landscape.boardCanvasFrame(
-                        frameInLeftColumn: frame,
-                        leftColumnOriginInCanvas: .zero
-                    )
-                    : frame
+            if !frame.isNull, !isReservationLayerMounted, !isLandscapeLifted, abs(leftColumnShiftX) < 0.5 {
+                boardFrameCache.rect = frame
             }
         }
         .opacity(isReservationLayerMounted ? 0 : 1)
@@ -1037,6 +1041,7 @@ struct HubView: View {
         withTransaction(instant) {
             ticketSlotFrames = currentSlots
             reservationBoardFrame = boardFrameCache.rect
+            reservationBoardGlobalFrame = boardGlobalFrameCache.rect
             reservationDeckWidth = slotFrameCache.deckFrame.width
             isReservationLayerMounted = true
         }
@@ -1058,6 +1063,7 @@ struct HubView: View {
         reservationExitTask?.cancel()
         ticketSlotFrames = recomputedSlotFrames()
         reservationBoardFrame = boardFrameCache.rect
+        reservationBoardGlobalFrame = boardGlobalFrameCache.rect
         reservationDeckWidth = slotFrameCache.deckFrame.width
         withAnimation(ReservationMotion.toggle) {
             isReserving = false
