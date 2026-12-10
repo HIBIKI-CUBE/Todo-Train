@@ -1264,35 +1264,9 @@ extension ReservationModeLayer {
                     .offset(x: slotTrailingX)
                 }
             }
-            #if DEBUG
-            .overlay(alignment: .bottomLeading) {
-                Text("""
-                boardFrameInCanvas \(String(describing: boardFrameInCanvas))
-                boardStart \(String(describing: boardStart))
-                overlayInCanvas \(String(describing: overlayInCanvas))
-                canvasOriginInGlobal \(String(describing: canvasOriginInGlobal))
-                slotTrailingX \(slotTrailingX)
-                boardFrameInGlobal \(String(describing: boardFrameInGlobal))
-                overlayInGlobal \(String(describing: geo.frame(in: .global)))
-                deckFrameInGlobal \(String(describing: deckFrameInGlobal))
-                stackWidth \(stackWidth)
-                startCenter0 \(String(describing: ReservationFlowLayout.Landscape.stackSlotCenterLocal(index: 0, deckInGlobal: deckFrameInGlobal, overlayInGlobal: geo.frame(in: .global), columnsRight: columns.right, flowCenterX: flowCenter.x, faceHeight: stackCardSize.height, peekStep: MarsTicketSpec.HubStack.peekStep)))
-                """)
-                .font(.system(size: 9, design: .monospaced))
-                .foregroundStyle(.white)
-                .padding(4)
-                .background(Color.black.opacity(0.6))
-                .padding(.leading, 80)
-                .allowsHitTesting(false)
-            }
-            #endif
             .frame(width: overlaySize.width, height: overlaySize.height, alignment: .topLeading)
             .animation(ReservationMotion.toggle, value: isReserving)
             .onAppear {
-                #if DEBUG
-                Logger(subsystem: Bundle.main.bundleIdentifier ?? "TodoTrain", category: "ReservationLandscape")
-                    .info("boardFrameInCanvas=\(String(describing: boardFrameInCanvas), privacy: .public) boardStart=\(String(describing: boardStart), privacy: .public) boardTopY=\(boardTopY, privacy: .public) boardHeight=\(boardHeight, privacy: .public) overlayInCanvas=\(String(describing: overlayInCanvas), privacy: .public) overlaySize=\(String(describing: overlaySize), privacy: .public) overlayGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) canvasOriginInGlobal=\(String(describing: canvasOriginInGlobal), privacy: .public) flowCenter=\(String(describing: flowCenter), privacy: .public) isReserving=\(isReserving, privacy: .public) boardFrameInGlobal=\(String(describing: boardFrameInGlobal), privacy: .public) overlayInGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) deckFrameInGlobal=\(String(describing: deckFrameInGlobal), privacy: .public) stackWidth=\(stackWidth, privacy: .public) startCenter0=\(String(describing: ReservationFlowLayout.Landscape.stackSlotCenterLocal(index: 0, deckInGlobal: deckFrameInGlobal, overlayInGlobal: geo.frame(in: .global), columnsRight: columns.right, flowCenterX: flowCenter.x, faceHeight: stackCardSize.height, peekStep: MarsTicketSpec.HubStack.peekStep)), privacy: .public)")
-                #endif
                 model.updateGeometry(slitCenterY: slitCenterX, flowCenterY: flowCenter.x)
             }
             .onChange(of: slitCenterX) { _, nextSlit in
@@ -1302,10 +1276,6 @@ extension ReservationModeLayer {
                 model.updateGeometry(slitCenterY: slitCenterX, flowCenterY: nextCenter)
             }
             .onChange(of: isReserving) { _, reserving in
-                #if DEBUG
-                Logger(subsystem: Bundle.main.bundleIdentifier ?? "TodoTrain", category: "ReservationLandscape")
-                    .info("boardFrameInCanvas=\(String(describing: boardFrameInCanvas), privacy: .public) boardStart=\(String(describing: boardStart), privacy: .public) boardTopY=\(boardTopY, privacy: .public) boardHeight=\(boardHeight, privacy: .public) overlayInCanvas=\(String(describing: overlayInCanvas), privacy: .public) overlaySize=\(String(describing: overlaySize), privacy: .public) overlayGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) canvasOriginInGlobal=\(String(describing: canvasOriginInGlobal), privacy: .public) flowCenter=\(String(describing: flowCenter), privacy: .public) isReserving=\(isReserving, privacy: .public) boardFrameInGlobal=\(String(describing: boardFrameInGlobal), privacy: .public) overlayInGlobal=\(String(describing: geo.frame(in: .global)), privacy: .public) deckFrameInGlobal=\(String(describing: deckFrameInGlobal), privacy: .public) stackWidth=\(stackWidth, privacy: .public) startCenter0=\(String(describing: ReservationFlowLayout.Landscape.stackSlotCenterLocal(index: 0, deckInGlobal: deckFrameInGlobal, overlayInGlobal: geo.frame(in: .global), columnsRight: columns.right, flowCenterX: flowCenter.x, faceHeight: stackCardSize.height, peekStep: MarsTicketSpec.HubStack.peekStep)), privacy: .public)")
-                #endif
                 requestedInsert = nil
                 if reserving {
                     model.prepareForEntry(tickets: stackTickets)
