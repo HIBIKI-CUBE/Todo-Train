@@ -944,7 +944,6 @@ struct ReservationModeLayer: View {
                     .transition(.opacity)
             } else if !model.flowTickets.isEmpty {
                 VStack(spacing: 4) {
-                    Text("横に送って選ぶ ・ 上へ払うと投入口へ")
                     if showsInsertMarker {
                         Text("印は\(ReservationInsertRules.label(index: effectiveInsert, reservationCount: displayedReservations.count))")
                             .font(.system(size: 12))
@@ -1357,7 +1356,6 @@ extension ReservationModeLayer {
                     .transition(.opacity)
             } else if !model.flowTickets.isEmpty {
                 VStack(spacing: 4) {
-                    Text("縦に送って選ぶ ・ 左へ払うと投入口へ")
                     if showsInsertMarker {
                         Text("印は\(ReservationInsertRules.label(index: effectiveInsert, reservationCount: displayedReservations.count))")
                             .font(.system(size: 12))
