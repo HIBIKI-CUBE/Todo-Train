@@ -213,14 +213,13 @@ extension ReservationFlowLayout {
             )
         }
 
-        /// 左カラムの座標で測った掲示板の枠を、キャンバス座標へ移す。左カラムの原点はキャンバスの原点と同じ。
-        /// 左カラムが `.offset(x:)` で動いていても、左カラムの座標で測った値は動かない。
-        static func boardCanvasFrame(frameInLeftColumn: CGRect, leftColumnOriginInCanvas: CGPoint) -> CGRect {
+        /// グローバル座標で測った掲示板の枠を、層のローカル座標へ移す。大きさは変えない。
+        static func boardLocalRect(boardInGlobal: CGRect, overlayInGlobal: CGRect) -> CGRect {
             CGRect(
-                x: frameInLeftColumn.minX + leftColumnOriginInCanvas.x,
-                y: frameInLeftColumn.minY + leftColumnOriginInCanvas.y,
-                width: frameInLeftColumn.width,
-                height: frameInLeftColumn.height
+                x: boardInGlobal.minX - overlayInGlobal.minX,
+                y: boardInGlobal.minY - overlayInGlobal.minY,
+                width: boardInGlobal.width,
+                height: boardInGlobal.height
             )
         }
 

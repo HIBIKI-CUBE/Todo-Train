@@ -388,17 +388,58 @@ struct ReservationLandscapeTests {
         #expect(rects.slot.height == rects.board.height)
     }
 
-    @Test func boardCanvasFrame_ignoresCanvasShiftFromLeftColumnOffset() {
+    @Test func boardLocalRect_mapsGlobalBoardToOverlayLocalAtOrigin() {
         let layout = ReservationFlowLayout.Landscape.self
-        let frameInLeftColumn = CGRect(x: 30, y: 8, width: 378, height: 230)
-        let canvasFrame = layout.boardCanvasFrame(
-            frameInLeftColumn: frameInLeftColumn,
-            leftColumnOriginInCanvas: .zero
+        let boardInGlobal = CGRect(x: 93, y: 78, width: 378, height: 230)
+        let overlayInGlobal = CGRect(x: 0, y: 0, width: 956, height: 440)
+        let local = layout.boardLocalRect(boardInGlobal: boardInGlobal, overlayInGlobal: overlayInGlobal)
+        #expect(local.minX == 93)
+        #expect(local.minY == 78)
+        #expect(local.width == 378)
+        #expect(local.height == 230)
+    }
+
+    @Test func boardLocalRect_shiftsByOverlayGlobalOrigin() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let boardInGlobal = CGRect(x: 93, y: 78, width: 378, height: 230)
+        let overlayInGlobal = CGRect(x: 62, y: 0, width: 956, height: 440)
+        let local = layout.boardLocalRect(boardInGlobal: boardInGlobal, overlayInGlobal: overlayInGlobal)
+        #expect(local.minX == 31)
+    }
+
+    @Test func boardLocalRect_andIsBoardGroupVisible_atHubMeasurements() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let overlayWidth: CGFloat = 956
+
+        let atOrigin = layout.boardLocalRect(
+            boardInGlobal: CGRect(x: 93, y: 78, width: 378, height: 230),
+            overlayInGlobal: CGRect(x: 0, y: 0, width: 956, height: 440)
         )
-        #expect(canvasFrame.minX == 30)
-        // キャンバス座標で測ると leftShiftX（最大 −520）が x に入り −490 になるが、左カラム座標の 30 はそのまま 30。
-        let shiftedCanvasMeasurement = CGRect(x: -490, y: 8, width: 378, height: 230)
-        #expect(shiftedCanvasMeasurement.minX != canvasFrame.minX)
+        #expect(layout.isBoardGroupVisible(board: atOrigin, overlayWidth: overlayWidth))
+
+        let shifted = layout.boardLocalRect(
+            boardInGlobal: CGRect(x: 93, y: 78, width: 378, height: 230),
+            overlayInGlobal: CGRect(x: 62, y: 0, width: 956, height: 440)
+        )
+        #expect(layout.isBoardGroupVisible(board: shifted, overlayWidth: overlayWidth))
+
+        let escapedLeft = layout.boardLocalRect(
+            boardInGlobal: CGRect(x: -405, y: 0, width: 378, height: 230),
+            overlayInGlobal: CGRect(x: 0, y: 0, width: 956, height: 440)
+        )
+        #expect(escapedLeft.minX == -405)
+        #expect(!layout.isBoardGroupVisible(board: escapedLeft, overlayWidth: overlayWidth))
+    }
+
+    @Test func boardLocalRect_boardMinXStableRegardlessOfOverlayYAndCanvasOrigin() {
+        let layout = ReservationFlowLayout.Landscape.self
+        let boardInGlobal = CGRect(x: 93, y: 78, width: 378, height: 230)
+        let overlayA = CGRect(x: 62, y: 32, width: 956, height: 440)
+        let overlayB = CGRect(x: 62, y: 0, width: 956, height: 440)
+        let localA = layout.boardLocalRect(boardInGlobal: boardInGlobal, overlayInGlobal: overlayA)
+        let localB = layout.boardLocalRect(boardInGlobal: boardInGlobal, overlayInGlobal: overlayB)
+        #expect(localA.minX == localB.minX)
+        #expect(localA.minX == 31)
     }
 
     @Test func isBoardGroupVisible_rejectsOffscreenMeasuredBoard() {
