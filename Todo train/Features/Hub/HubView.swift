@@ -572,6 +572,9 @@ struct HubView: View {
                     )
                     .frame(width: columns.boardWidth)
                     .padding(.leading, HubLandscapeLayout.boardLeading)
+                    hubNowBand
+                        .frame(width: columns.boardWidth)
+                        .padding(.leading, HubLandscapeLayout.boardLeading)
                     if !sessionManager.pausedSessions.isEmpty {
                         pausedBlock
                     }
@@ -634,10 +637,27 @@ struct HubView: View {
 
     private func serviceBlock(reservations: [Ticket]) -> some View {
         VStack(alignment: .leading, spacing: TrainTheme.Space.sm) {
+            hubNowBand
             departureBoard(reservations: reservations)
                 .padding(.horizontal, TrainTheme.Space.md)
         }
         .padding(.top, TrainTheme.Space.sm)
+    }
+
+    private var hubNowBand: some View {
+        let _ = sessionManager.openingTimetableRevision
+        let board = sessionManager.openingTimetableBoard()
+        return HubNowBand(
+            range: board.range,
+            bands: board.bands,
+            calendar: sessionManager.calendar
+        )
+        .padding(.horizontal, TrainTheme.Space.md)
+        .frame(height: 92, alignment: .top)
+        .opacity(isReserving ? 0 : 1)
+        .allowsHitTesting(!isReserving)
+        .accessibilityHidden(isReserving)
+        .animation(ReservationMotion.toggle, value: isReserving)
     }
 
     private func departureBoard(
