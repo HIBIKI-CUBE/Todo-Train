@@ -22,6 +22,7 @@ struct ArrivalInvalidateOverlay: View {
     var onLeadingBoard: (UUID) throws -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(SessionManager.self) private var sessionManager
     @Environment(AppSettings.self) private var settings
     @Environment(TicketMotionBridge.self) private var ticketMotion
@@ -143,31 +144,47 @@ struct ArrivalInvalidateOverlay: View {
     private var departureLayer: some View {
         if let ticket = destinationTicket {
             GeometryReader { geo in
-                let size = TrainLayout.presentedCardSize(overlayWidth: geo.size.width)
+                let compactHeight = TrainLayout.isCompactHeight(verticalSizeClass)
+                let columns = HubLandscapeLayout.columns(
+                    availableWidth: geo.size.width,
+                    compactHeight: compactHeight
+                )
+                let overlayWidth = columns?.right ?? geo.size.width
+                let size = TrainLayout.presentedCardSize(overlayWidth: overlayWidth)
                 let slot = CGRect(
                     x: (geo.size.width - size.width) / 2,
                     y: (geo.size.height - size.height) / 2,
                     width: size.width,
                     height: size.height
                 )
-                HubTicketPresentLayer(
-                    ticket: ticket,
-                    size: size,
-                    overlaySize: geo.size,
-                    slotLocal: slot,
-                    sourceTilt: 0,
-                    isPuttingBack: false,
-                    covers: [],
-                    canBoard: deck.stampedFace != nil,
-                    disabledReason: nil,
-                    zoomNamespace: zoomNamespace,
-                    onDismiss: onClose,
-                    onHoldDragEnded: { finishDepartureDrag($0, ticketID: ticket.id) },
-                    onOpenDetail: {},
-                    onBoard: { boardFromSwipe(ticketID: ticket.id) },
-                    onDelete: {},
-                    showsEditingMenu: false
-                )
+                ZStack(alignment: .leading) {
+                    if let columns {
+                        TrainTheme.platform
+                            .frame(width: columns.left)
+                            .frame(maxHeight: .infinity)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                    }
+                    HubTicketPresentLayer(
+                        ticket: ticket,
+                        size: size,
+                        overlaySize: geo.size,
+                        landscape: columns,
+                        slotLocal: slot,
+                        sourceTilt: 0,
+                        isPuttingBack: false,
+                        covers: [],
+                        canBoard: deck.stampedFace != nil,
+                        disabledReason: nil,
+                        zoomNamespace: zoomNamespace,
+                        onDismiss: onClose,
+                        onHoldDragEnded: { finishDepartureDrag($0, ticketID: ticket.id) },
+                        onOpenDetail: {},
+                        onBoard: { boardFromSwipe(ticketID: ticket.id) },
+                        onDelete: {},
+                        showsEditingMenu: false
+                    )
+                }
             }
             .id(ticket.id)
             .allowsHitTesting(!ceremonyVisible && deck.stampedFace != nil)
@@ -186,21 +203,30 @@ struct ArrivalInvalidateOverlay: View {
             .ignoresSafeArea()
 
             GeometryReader { geo in
-                let width = min(max(geo.size.width - 40, 120), 420)
-                let ticketHeight = MarsTicketSpec.height(forWidth: width)
-                ScrollView {
-                    VStack(spacing: 12) {
-                        arrivedTicket(arrival: arrival)
-                            .frame(width: width, height: ticketHeight)
-                        arrivalRideLog
-                            .frame(width: width, alignment: .leading)
-                        choiceColumn(punctuality: arrival.punctuality)
-                            .frame(width: width, alignment: .leading)
+                let compactHeight = TrainLayout.isCompactHeight(verticalSizeClass)
+                let hubColumns = HubLandscapeLayout.columns(
+                    availableWidth: geo.size.width,
+                    compactHeight: compactHeight
+                )
+                if hubColumns != nil {
+                    ceremonyLandscapeContent(arrival: arrival, geo: geo)
+                } else {
+                    let width = min(max(geo.size.width - 40, 120), 420)
+                    let ticketHeight = MarsTicketSpec.height(forWidth: width)
+                    ScrollView {
+                        VStack(spacing: 12) {
+                            arrivedTicket(arrival: arrival)
+                                .frame(width: width, height: ticketHeight)
+                            arrivalRideLog()
+                                .frame(width: width, alignment: .leading)
+                            choiceColumn(punctuality: arrival.punctuality)
+                                .frame(width: width, alignment: .leading)
+                        }
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: geo.size.height)
                     }
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .offset(y: (1 - enter) * 28)
@@ -252,12 +278,78 @@ struct ArrivalInvalidateOverlay: View {
         #endif
     }
 
+    private enum CeremonyLandscapeMetrics {
+        static let leftColumnWidth: CGFloat = 520
+        static let contentWidth: CGFloat = 488
+        static let ticketLogGap: CGFloat = 8
+        static let logColumnGap: CGFloat = 12
+        static let logFontSize: CGFloat = 13
+        static let logLineHeight: CGFloat = 17
+        static let logRowSpacing: CGFloat = 4
+        static let ticketAspectWidth: CGFloat = 85
+        static let ticketAspectHeight: CGFloat = 57.5
+    }
+
+    private func ceremonyLandscapeContent(
+        arrival: (title: String, minutes: Int, punctuality: ArrivalPunctuality),
+        geo: GeometryProxy
+    ) -> some View {
+        let logHeight = arrivalRideLogHeight(
+            width: CeremonyLandscapeMetrics.contentWidth,
+            twoColumn: true
+        )
+        let maxTicketWidth = CeremonyLandscapeMetrics.contentWidth
+        let fittedTicketWidth = min(
+            maxTicketWidth,
+            max(
+                0,
+                (geo.size.height - CeremonyLandscapeMetrics.ticketLogGap - logHeight)
+                    * CeremonyLandscapeMetrics.ticketAspectWidth
+                    / CeremonyLandscapeMetrics.ticketAspectHeight
+            )
+        )
+        let ticketWidth = fittedTicketWidth > 1 ? fittedTicketWidth : maxTicketWidth
+        let ticketHeight = MarsTicketSpec.height(forWidth: ticketWidth)
+        let metricsScale = ticketWidth / 370
+
+        return ScrollView {
+            HStack(alignment: .center, spacing: 0) {
+                VStack(spacing: CeremonyLandscapeMetrics.ticketLogGap) {
+                    arrivedTicket(arrival: arrival, metricsScale: metricsScale)
+                        .frame(width: ticketWidth, height: ticketHeight)
+                    arrivalRideLog(
+                        twoColumn: true,
+                        logFontSize: CeremonyLandscapeMetrics.logFontSize,
+                        logLineHeight: CeremonyLandscapeMetrics.logLineHeight
+                    )
+                    .frame(width: CeremonyLandscapeMetrics.contentWidth, alignment: .leading)
+                }
+                .frame(width: CeremonyLandscapeMetrics.leftColumnWidth)
+                .frame(maxHeight: .infinity, alignment: .center)
+
+                choiceColumn(
+                    punctuality: arrival.punctuality,
+                    signRowHeight: 56,
+                    dismissTopPadding: 16,
+                    dismissFixedHeight: 48,
+                    dismissOutlineOnly: true
+                )
+                .padding(.leading, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
+            .frame(maxWidth: .infinity, minHeight: geo.size.height)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
     private func arrivedTicket(
-        arrival: (title: String, minutes: Int, punctuality: ArrivalPunctuality)
+        arrival: (title: String, minutes: Int, punctuality: ArrivalPunctuality),
+        metricsScale: CGFloat = 1
     ) -> some View {
         MarsTicketView(
             content: MarsTicketContent(title: arrival.title, minutes: arrival.minutes),
-            titleReveal: 1
+            titleReveal: 1,
+            metricsScale: metricsScale
         )
         .offset(y: ticketNudge)
         .overlay {
@@ -297,7 +389,13 @@ struct ArrivalInvalidateOverlay: View {
         }
     }
 
-    private func choiceColumn(punctuality: ArrivalPunctuality) -> some View {
+    private func choiceColumn(
+        punctuality: ArrivalPunctuality,
+        signRowHeight: CGFloat? = nil,
+        dismissTopPadding: CGFloat = 8,
+        dismissFixedHeight: CGFloat? = nil,
+        dismissOutlineOnly: Bool = false
+    ) -> some View {
         VStack(spacing: ArrivalChoiceMetrics.gap) {
             VStack(spacing: ArrivalChoiceMetrics.gap) {
                 if let reserved = deck.reserved {
@@ -305,7 +403,8 @@ struct ArrivalInvalidateOverlay: View {
                         index: "予約",
                         title: reserved.title,
                         selected: deck.destination?.action == .nextRide,
-                        hint: "この切符を次の一本にします。乗車は始まりません。"
+                        hint: "この切符を次の一本にします。乗車は始まりません。",
+                        rowHeight: signRowHeight
                     ) {
                         choose { deck.selectNextRide() }
                     }
@@ -315,7 +414,8 @@ struct ArrivalInvalidateOverlay: View {
                     title: titledChoice(action: .otherTicket, fallback: "別の切符"),
                     selected: deck.destination?.action == .otherTicket,
                     discloses: true,
-                    hint: "開いている切符の一覧を出します"
+                    hint: "開いている切符の一覧を出します",
+                    rowHeight: signRowHeight
                 ) {
                     choose(feedback: .open) { deck.showOtherTickets() }
                 }
@@ -324,7 +424,8 @@ struct ArrivalInvalidateOverlay: View {
                     title: titledChoice(action: .instantTicket, fallback: "即時切符"),
                     selected: deck.destination?.action == .instantTicket,
                     discloses: true,
-                    hint: "新しい切符を発行します"
+                    hint: "新しい切符を発行します",
+                    rowHeight: signRowHeight
                 ) {
                     choose(feedback: .open) { deck.showInstant() }
                 }
@@ -332,7 +433,8 @@ struct ArrivalInvalidateOverlay: View {
                     index: "終",
                     title: "ここまで",
                     selected: deck.declinedNext,
-                    hint: "次は発車しません"
+                    hint: "次は発車しません",
+                    rowHeight: signRowHeight
                 ) {
                     choose { deck.selectNoNext() }
                 }
@@ -347,8 +449,14 @@ struct ArrivalInvalidateOverlay: View {
                 .disabled(!deck.canStamp)
                 .opacity(deck.canStamp ? 1 : 0.4)
             }
-            ArrivalDismissPlate(title: "閉じる", hint: "印を残さずに閉じます", action: onClose)
-                .padding(.top, 8)
+            ArrivalDismissPlate(
+                title: "閉じる",
+                hint: "印を残さずに閉じます",
+                outlineOnly: dismissOutlineOnly,
+                fixedHeight: dismissFixedHeight,
+                action: onClose
+            )
+            .padding(.top, dismissTopPadding)
             if !stampError.isEmpty {
                 Text(stampError)
                     .font(.subheadline.weight(.semibold))
@@ -417,25 +525,93 @@ struct ArrivalInvalidateOverlay: View {
         .accessibilityHint(deck.canStamp ? "印を押します" : "行き先を決めると押せます")
     }
 
+    private func arrivalRideLogHeight(width: CGFloat, twoColumn: Bool) -> CGFloat {
+        guard twoColumn, let session = arrivedSession else { return 0 }
+        let lines = PunctualityPresentation.rideLogLines(for: session)
+        guard !lines.isEmpty else { return 0 }
+        let lineHeight = CeremonyLandscapeMetrics.logLineHeight
+        let rowSpacing = CeremonyLandscapeMetrics.logRowSpacing
+        var height = lineHeight
+        if lines.count > 2 {
+            height += rowSpacing + lineHeight
+        }
+        if lines.count > 3 {
+            height += rowSpacing + lineHeight
+        }
+        if punctualityShowsSealTip {
+            height += rowSpacing + 16
+        }
+        _ = width
+        return height
+    }
+
     @ViewBuilder
-    private var arrivalRideLog: some View {
+    private func arrivalRideLog(
+        twoColumn: Bool = false,
+        logFontSize: CGFloat = 0,
+        logLineHeight: CGFloat = 0
+    ) -> some View {
         if let session = arrivedSession {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(PunctualityPresentation.rideLogLines(for: session).enumerated()), id: \.offset) { _, line in
-                    Text(line.text)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.72))
-                }
-                if punctualityShowsSealTip {
-                    Text(PunctualityFirstTimeTips.sealLine)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .onAppear {
-                            if !sawSealTip { sawSealTip = true }
+            let lines = PunctualityPresentation.rideLogLines(for: session)
+            if twoColumn {
+                let fontSize = logFontSize > 0 ? logFontSize : CeremonyLandscapeMetrics.logFontSize
+                let lineHeight = logLineHeight > 0 ? logLineHeight : CeremonyLandscapeMetrics.logLineHeight
+                let columnWidth = (CeremonyLandscapeMetrics.contentWidth - CeremonyLandscapeMetrics.logColumnGap) / 2
+                VStack(alignment: .leading, spacing: CeremonyLandscapeMetrics.logRowSpacing) {
+                    if !lines.isEmpty {
+                        HStack(alignment: .top, spacing: CeremonyLandscapeMetrics.logColumnGap) {
+                            arrivalRideLogLine(lines[0].text, fontSize: fontSize, lineHeight: lineHeight)
+                                .frame(width: columnWidth, alignment: .leading)
+                            if lines.count > 1 {
+                                arrivalRideLogLine(lines[1].text, fontSize: fontSize, lineHeight: lineHeight)
+                                    .frame(width: columnWidth, alignment: .leading)
+                            }
                         }
+                    }
+                    if lines.count > 2 {
+                        arrivalRideLogLine(lines[2].text, fontSize: fontSize, lineHeight: lineHeight)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if lines.count > 3 {
+                        arrivalRideLogLine(lines[3].text, fontSize: fontSize, lineHeight: lineHeight)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if punctualityShowsSealTip {
+                        Text(PunctualityFirstTimeTips.sealLine)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .onAppear {
+                                if !sawSealTip { sawSealTip = true }
+                            }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(line.text)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
+                    if punctualityShowsSealTip {
+                        Text(PunctualityFirstTimeTips.sealLine)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .onAppear {
+                                if !sawSealTip { sawSealTip = true }
+                            }
+                    }
                 }
             }
         }
+    }
+
+    private func arrivalRideLogLine(_ text: String, fontSize: CGFloat, lineHeight: CGFloat) -> some View {
+        Text(text)
+            .font(.system(size: fontSize, weight: .medium))
+            .foregroundStyle(.white.opacity(0.72))
+            .lineLimit(2)
+            .minimumScaleFactor(0.85)
+            .frame(minHeight: lineHeight, alignment: .topLeading)
     }
 
     private var arrivedSession: WorkSession? {
@@ -856,6 +1032,7 @@ private struct ArrivalChoiceSign: View {
     var selected: Bool
     var discloses: Bool = false
     var hint: String
+    var rowHeight: CGFloat? = nil
     var action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -902,7 +1079,12 @@ private struct ArrivalChoiceSign: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: ArrivalChoiceMetrics.hit, alignment: .leading)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: rowHeight ?? ArrivalChoiceMetrics.hit,
+                maxHeight: rowHeight ?? .infinity,
+                alignment: .leading
+            )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(ArrivalPlateButtonStyle(selected: selected, reduceMotion: reduceMotion))
@@ -916,6 +1098,8 @@ private struct ArrivalChoiceSign: View {
 private struct ArrivalDismissPlate: View {
     var title: String
     var hint: String
+    var outlineOnly: Bool = false
+    var fixedHeight: CGFloat? = nil
     var action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -924,9 +1108,19 @@ private struct ArrivalDismissPlate: View {
         Button(title, action: action)
             .font(.body.weight(.semibold))
             .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: ArrivalChoiceMetrics.hit)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: fixedHeight ?? ArrivalChoiceMetrics.hit,
+                maxHeight: fixedHeight ?? .infinity
+            )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .buttonStyle(ArrivalPlateButtonStyle(selected: false, reduceMotion: reduceMotion))
+            .buttonStyle(
+                ArrivalPlateButtonStyle(
+                    selected: false,
+                    reduceMotion: reduceMotion,
+                    fillsBackground: !outlineOnly
+                )
+            )
             .accessibilityHint(hint)
     }
 }
@@ -980,12 +1174,15 @@ private struct ArrivalStampPhosphor: View {
 private struct ArrivalPlateButtonStyle: ButtonStyle {
     var selected: Bool
     var reduceMotion: Bool
+    var fillsBackground: Bool = true
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(plateOpacity(pressed: configuration.isPressed)))
+                if fillsBackground {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(plateOpacity(pressed: configuration.isPressed)))
+                }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
